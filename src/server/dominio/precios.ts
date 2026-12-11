@@ -1,3 +1,5 @@
+import { fechaDMA } from './fechas.js';
+
 /**
  * Selección del precio vigente de un código Lunett.
  *
@@ -24,6 +26,7 @@ export interface LineaCandidata {
   origen_fila?: number | null;
   origen_archivo?: string | null;
   precio_aprobado_en?: string | null;
+  referencia_invoice_manager?: string | null;
 }
 
 export type SeleccionPrecio =
@@ -33,9 +36,10 @@ export type SeleccionPrecio =
 
 function describirProcedencia(l: LineaCandidata): string {
   const factura = l.numero_factura ? `factura ${l.numero_factura}` : 'sin número de factura';
-  const base = `Compra #${l.id_compra} (${l.proveedor ?? 'proveedor sin indicar'}, ${factura}, ${l.fecha_compra ?? 'sin fecha'}${l.secuencia_compra != null ? `, secuencia ${l.secuencia_compra}` : ''})`;
+  const im = l.referencia_invoice_manager ? `, Invoice Manager ${l.referencia_invoice_manager}` : '';
+  const base = `Compra #${l.id_compra} (${l.proveedor ?? 'proveedor sin indicar'}, ${factura}${im}, ${fechaDMA(l.fecha_compra)}${l.secuencia_compra != null ? `, secuencia ${l.secuencia_compra}` : ''})`;
   if (l.origen === 'excel' && l.origen_hoja) return `${base} — Excel "${l.origen_archivo ?? ''}", hoja "${l.origen_hoja}", fila ${l.origen_fila}`;
-  if (l.precio_aprobado_en) return `${base} — aprobado en la aplicación el ${l.precio_aprobado_en.slice(0, 10)}`;
+  if (l.precio_aprobado_en) return `${base} — aprobado en la aplicación el ${fechaDMA(l.precio_aprobado_en)}`;
   return base;
 }
 

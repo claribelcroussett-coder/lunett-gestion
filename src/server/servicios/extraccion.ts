@@ -48,6 +48,7 @@ Reglas estrictas:
 - No calcules valores que no estén impresos; no conviertas monedas; no apliques descuentos ni impuestos.
 - Distingue el costo unitario del importe total de la línea; copia ambos tal como aparecen.
 - Respeta la unidad de la factura: un par de aretes es 1 unidad si así lo factura el proveedor.
+- Las fechas numéricas se leen siempre como día/mes/año (03/04/2026 = 3 de abril de 2026). Si el mes está escrito en letras, úsalo. Si la fecha numérica no tiene sentido como día/mes/año (por ejemplo 04/25/2026), devuélvela como null y nombra «fecha» en campos_inciertos.
 - Una fecha de sistema, de sesión o de impresión que no sea claramente la fecha de la factura no es la fecha de la factura.
 - Escribe los importes con punto decimal y sin separadores de miles.`;
 

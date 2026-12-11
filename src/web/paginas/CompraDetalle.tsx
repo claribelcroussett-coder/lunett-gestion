@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, enlaceDocumento, ErrorApi } from '../api';
-import { Cabecera, CampoPesos, Cargando, Chip, ESTADO_COMPRA, fecha, fechaHora, rd, useAccion, useAviso, useDatos } from '../util';
+import { Cabecera, CampoFecha, CampoPesos, Cargando, Chip, ESTADO_COMPRA, fecha, fechaHora, rd, useAccion, useAviso, useDatos } from '../util';
 
 interface Linea {
   id_linea_compra?: number;
@@ -290,7 +290,7 @@ export default function CompraDetalle() {
               </label>
               <label className="campo">
                 <span>Fecha de compra</span>
-                <input type="date" className={cab.fecha_compra ? '' : 'vacio-pendiente'} value={cab.fecha_compra ?? ''} onChange={(e) => cambiarCab('fecha_compra', e.target.value || null)} disabled={!editable && !confirmada} />
+                <CampoFecha className={cab.fecha_compra ? '' : 'vacio-pendiente'} valor={cab.fecha_compra ?? null} onCambio={(v) => cambiarCab('fecha_compra', v)} disabled={!editable && !confirmada} />
               </label>
               <label className="campo">
                 <span title="Orden entre compras del mismo día">Secuencia</span>
@@ -354,8 +354,8 @@ export default function CompraDetalle() {
                 </label>
               )}
               <label className="campo">
-                <span>Referencia en Invoice Manager</span>
-                <input value={cab.referencia_invoice_manager ?? ''} placeholder="Pendiente" onChange={(e) => cambiarCab('referencia_invoice_manager', e.target.value)} disabled={c.estado_compra === 'anulada'} />
+                <span>Factura de Invoice Manager (PUR)</span>
+                <input value={cab.referencia_invoice_manager ?? ''} placeholder="Ej.: PUR53 (pendiente)" onChange={(e) => cambiarCab('referencia_invoice_manager', e.target.value)} disabled={c.estado_compra === 'anulada'} />
               </label>
               <label className="campo ancho">
                 <span>Notas</span>

@@ -31,7 +31,7 @@ export function obtenerProducto(db: DB, codigo: string): Producto {
 }
 
 const SQL_CANDIDATAS = `
-  SELECT l.id_linea_compra, l.id_compra, c.fecha_compra, c.secuencia_compra, c.proveedor, c.numero_factura,
+  SELECT l.id_linea_compra, l.id_compra, c.fecha_compra, c.secuencia_compra, c.proveedor, c.numero_factura, c.referencia_invoice_manager,
          l.precio_venta_final_cent, l.precio_estado, c.origen, l.origen_hoja, l.origen_fila, l.origen_archivo, l.precio_aprobado_en,
          l.costo_unitario_total_cent, l.cantidad_comprada, l.unidad_compra, c.estado_compra
   FROM lineas_compra l JOIN compras c ON c.id_compra = l.id_compra

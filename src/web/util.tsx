@@ -17,8 +17,31 @@ export function aCent(t: string): number | null {
   return (m[1] ? -1 : 1) * (Number(m[2]) * 100 + Number((m[3] ?? '0').padEnd(2, '0')));
 }
 export const pesos = (cent: number | null | undefined) => (cent === null || cent === undefined ? '' : (cent / 100).toFixed(2));
-export const fecha = (f: string | null | undefined) => (f ? new Date(f.length === 10 ? f + 'T12:00:00' : f).toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
-export const fechaHora = (f: string | null | undefined) => (f ? new Date(f).toLocaleString('es-DO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+/** Fechas siempre día/mes/año: 07/12/2025. */
+const dos = (n: number) => String(n).padStart(2, '0');
+export const fecha = (f: string | null | undefined) => {
+  if (!f) return '—';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  const d = new Date(f);
+  return Number.isNaN(d.getTime()) ? f : `${dos(d.getDate())}/${dos(d.getMonth() + 1)}/${d.getFullYear()}`;
+};
+/** Texto «d/m/aa» o «dd/mm/aaaa» → AAAA-MM-DD; null si está vacío; NaN si no es una fecha válida. */
+export function leerFechaDMA(t: string): string | null | typeof NaN {
+  const s = t.trim();
+  if (!s) return null;
+  const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(s);
+  if (!m) return NaN;
+  const d = Number(m[1]), mes = Number(m[2]), a = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+  const x = new Date(Date.UTC(a, mes - 1, d));
+  if (x.getUTCFullYear() !== a || x.getUTCMonth() !== mes - 1 || x.getUTCDate() !== d) return NaN;
+  return `${a}-${dos(mes)}-${dos(d)}`;
+}
+export const fechaHora = (f: string | null | undefined) => {
+  if (!f) return '—';
+  const d = new Date(f);
+  return Number.isNaN(d.getTime()) ? f : `${fecha(f)} ${dos(d.getHours())}:${dos(d.getMinutes())}`;
+};
 
 export const ESTADO_COMPRA: Record<string, [string, string]> = {
   borrador: ['Borrador', 'ambar'],
@@ -137,6 +160,32 @@ export function Cargando({ error }: { error?: string | null }) {
 }
 
 /** Campo monetario en pesos que guarda centavos. */
+/** Campo de fecha en día/mes/año (no depende del idioma del navegador). Guarda AAAA-MM-DD. */
+export function CampoFecha({ valor, onCambio, className, disabled }: { valor: string | null; onCambio: (iso: string | null) => void; className?: string; disabled?: boolean }) {
+  const [t, setT] = useState(valor ? fecha(valor) : '');
+  useEffect(() => setT(valor ? fecha(valor) : ''), [valor]);
+  const v = leerFechaDMA(t);
+  const malo = typeof v === 'number';
+  return (
+    <input
+      inputMode="numeric"
+      placeholder="dd/mm/aaaa"
+      title="Día/mes/año, por ejemplo 07/12/2025"
+      className={`${className ?? ''} ${malo ? 'incierto' : ''}`}
+      value={t}
+      disabled={disabled}
+      onChange={(e) => setT(e.target.value)}
+      onBlur={() => {
+        const x = leerFechaDMA(t);
+        if (typeof x !== 'number') {
+          onCambio(x);
+          if (x) setT(fecha(x));
+        }
+      }}
+    />
+  );
+}
+
 export function CampoPesos({ valor, onCambio, className, placeholder, disabled }: { valor: number | null; onCambio: (c: number | null) => void; className?: string; placeholder?: string; disabled?: boolean }) {
   const [t, setT] = useState(pesos(valor));
   useEffect(() => setT(pesos(valor)), [valor]);

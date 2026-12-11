@@ -28,6 +28,7 @@ interface MapeoHoja {
   proveedor?: string | null;
   moneda?: string | null;
   fechas_dudosas?: 'pendiente' | 'aceptar_sugeridas' | null;
+  fechas_invertidas?: 'leer_dma' | 'pendiente' | null;
   columnas: Record<string, number>;
 }
 interface Fila {
@@ -70,7 +71,8 @@ const ROTULOS: Record<string, string> = {
 };
 const ROTULOS_FECHAS: Record<string, string> = {
   del_excel: 'fecha del Excel',
-  invertidas_probables: 'día/mes invertido probable',
+  corregidas_dia_mes: 'corregidas a día/mes/año',
+  invertidas_pendientes: 'día/mes invertido, pendientes',
   heredadas: 'sin fecha: se sugiere la de la fila anterior',
   ambiguas: 'ambiguas',
   fuera_de_orden: 'fuera del orden PUR',
@@ -90,7 +92,7 @@ function texto(c: Celda | undefined) {
 function sugerirMapeo(h: Hoja): MapeoHoja {
   const columnas: Record<string, number> = {};
   for (const e of h.encabezados) if (e.sugerido && columnas[e.sugerido] === undefined) columnas[e.sugerido] = e.col;
-  return { tipo: h.tipo_sugerido, fila_encabezado: h.fila_encabezado, proveedor: null, moneda: h.moneda_sugerida ?? 'DOP', fechas_dudosas: 'pendiente', columnas };
+  return { tipo: h.tipo_sugerido, fila_encabezado: h.fila_encabezado, proveedor: null, moneda: h.moneda_sugerida ?? 'DOP', fechas_dudosas: 'pendiente', fechas_invertidas: 'leer_dma', columnas };
 }
 
 export default function Importacion() {
@@ -204,10 +206,17 @@ export default function Importacion() {
                         </select>
                       </label>
                       <label className="campo">
-                        <span>Fechas dudosas</span>
+                        <span>Fechas con día y mes invertidos por Excel</span>
+                        <select value={m.fechas_invertidas ?? 'leer_dma'} onChange={(e) => set({ fechas_invertidas: e.target.value as MapeoHoja['fechas_invertidas'] })}>
+                          <option value="leer_dma">Corregirlas: leer siempre día/mes/año</option>
+                          <option value="pendiente">Dejarlas pendientes de revisión</option>
+                        </select>
+                      </label>
+                      <label className="campo">
+                        <span>Filas sin fecha dentro de un bloque</span>
                         <select value={m.fechas_dudosas ?? 'pendiente'} onChange={(e) => set({ fechas_dudosas: e.target.value as MapeoHoja['fechas_dudosas'] })}>
                           <option value="pendiente">Dejarlas pendientes de revisión</option>
-                          <option value="aceptar_sugeridas">Usar la fecha sugerida (día/mes invertido o heredada de la fila anterior)</option>
+                          <option value="aceptar_sugeridas">Usar la fecha de la fila anterior</option>
                         </select>
                       </label>
                     </>
@@ -383,7 +392,7 @@ export default function Importacion() {
                 ))}
               </div>
               <p className="tenue">
-                Las fechas dudosas nunca se corrigen solas. «Día/mes invertido probable»: Excel guardó, por ejemplo, 12/07/2025 donde las compras vecinas indican 07/12/2025. Elija «Usar la fecha sugerida» en la hoja para aceptarlas, o corríjalas en el Excel o en cada compra.
+                Todas las fechas se leen como día/mes/año. Si Excel guardó, por ejemplo, 12/07/2025 donde las compras vecinas indican 07/12/2025, se corrige a 07/12/2025 y queda un aviso en la fila. Las ambiguas, las fuera de orden y las filas sin fecha no se deciden solas: corríjalas en el Excel o en cada compra.
               </p>
             </>
           )}

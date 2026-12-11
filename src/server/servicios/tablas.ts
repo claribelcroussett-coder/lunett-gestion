@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { parse as parseCsv } from 'csv-parse/sync';
+import { leerDMA } from '../dominio/fechas.js';
 
 /**
  * Lectura de hojas de cálculo SIN modificar el original.
@@ -107,7 +108,7 @@ export function patronFormula(f: string, fila: number): string {
 
 export const texto = (c: Celda | undefined) => (c && c.v !== null && c.v !== undefined ? String(c.v).trim() : '');
 
-/** Interpreta una celda como fecha ISO. Acepta Date (ya convertida), AAAA-MM-DD, DD/MM/AAAA y número de serie de Excel. */
+/** Interpreta una celda como fecha ISO. Acepta Date (ya convertida), AAAA-MM-DD, texto día/mes/año (d/m/aa, dd/mm/aaaa) y número de serie de Excel. */
 export function aFecha(c: Celda | undefined): string | null {
   if (!c || c.v === null) return null;
   if (typeof c.v === 'number') {
@@ -117,12 +118,6 @@ export function aFecha(c: Celda | undefined): string | null {
   const s = String(c.v).trim();
   let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
   if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/.exec(s);
-  if (m) {
-    const anio = m[3].length === 2 ? `20${m[3]}` : m[3];
-    const d = Number(m[1]), mes = Number(m[2]);
-    if (mes < 1 || mes > 12 || d < 1 || d > 31) return null;
-    return `${anio}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-  }
-  return null;
+  // Texto: siempre día/mes/año
+  return leerDMA(s);
 }

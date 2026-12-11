@@ -70,6 +70,7 @@ const EsquemaMapeoExcel = z.record(
     proveedor: z.string().max(200).nullable().optional(),
     moneda: z.enum(['DOP', 'COP', 'USD']).nullable().optional(),
     fechas_dudosas: z.enum(['pendiente', 'aceptar_sugeridas']).nullable().optional(),
+    fechas_invertidas: z.enum(['leer_dma', 'pendiente']).nullable().optional(),
     columnas: z.partialRecord(z.enum(Object.keys(CAMPOS) as [keyof typeof CAMPOS, ...(keyof typeof CAMPOS)[]]), z.number().int().min(0)),
   }),
 );

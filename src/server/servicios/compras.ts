@@ -1,3 +1,4 @@
+import { normalizarPUR } from '../dominio/fechas.js';
 import type { DB } from '../db.js';
 import { ahora, auditar } from '../db.js';
 import { calcularCompra, CabeceraEntrada, LineaEntrada, ReglaProveedor, ResultadoCalculo, MetodoProrrateo, TratamientoImpuesto } from '../dominio/costos.js';
@@ -108,7 +109,7 @@ export function asegurarProveedor(db: DB, nombre: string | null): number | null 
 }
 
 /** Posibles duplicados: mismo proveedor + número de factura, o mismo archivo (huella SHA-256). */
-export function buscarDuplicados(db: DB, c: Pick<Compra, 'id_compra' | 'proveedor' | 'numero_factura' | 'huella_archivo'>) {
+export function buscarDuplicados(db: DB, c: Pick<Compra, 'id_compra' | 'proveedor' | 'numero_factura' | 'huella_archivo'> & { referencia_invoice_manager?: string | null }) {
   const res: { id_compra: number; motivo: string; estado_compra: string }[] = [];
   if (c.numero_factura && c.proveedor) {
     const filas = db
@@ -124,6 +125,14 @@ export function buscarDuplicados(db: DB, c: Pick<Compra, 'id_compra' | 'proveedo
       .prepare(`SELECT id_compra, estado_compra FROM compras WHERE id_compra <> ? AND estado_compra <> 'anulada' AND huella_archivo = ?`)
       .all(c.id_compra, c.huella_archivo) as { id_compra: number; estado_compra: string }[];
     for (const f of filas) if (!res.some((r) => r.id_compra === f.id_compra)) res.push({ ...f, motivo: 'Mismo archivo de factura (huella idéntica)' });
+  }
+  // Un número PUR identifica una sola factura de compra en Invoice Manager
+  const pur = normalizarPUR(c.referencia_invoice_manager);
+  if (pur && /^PUR\d+$/.test(pur)) {
+    const filas = db
+      .prepare(`SELECT id_compra, estado_compra FROM compras WHERE id_compra <> ? AND estado_compra <> 'anulada' AND referencia_invoice_manager = ?`)
+      .all(c.id_compra, pur) as { id_compra: number; estado_compra: string }[];
+    for (const f of filas) if (!res.some((r) => r.id_compra === f.id_compra)) res.push({ ...f, motivo: `Misma factura de Invoice Manager (${pur}): esa compra ya está registrada` });
   }
   return res;
 }
@@ -186,6 +195,7 @@ export function actualizarCabecera(db: DB, id: number, datos: DatosCabecera, usu
   for (const k of claves) {
     let v = datos[k] as unknown;
     if (k === 'moneda' && typeof v === 'string') v = v.toUpperCase();
+    if (k === 'referencia_invoice_manager' && typeof v === 'string') v = normalizarPUR(v);
     if (typeof v === 'string' && v.trim() === '') v = null;
     sets.push(`${k} = ?`);
     vals.push(v ?? (['descuento_general_cent', 'envio_total_cent', 'otros_cargos_cent'].includes(k) ? 0 : null));

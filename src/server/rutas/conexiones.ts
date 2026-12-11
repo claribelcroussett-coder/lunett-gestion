@@ -1,3 +1,4 @@
+import { normalizarPUR } from '../dominio/fechas.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import Anthropic from '@anthropic-ai/sdk';
@@ -187,7 +188,9 @@ export function registrarRutasConexiones(app: FastifyInstance, ctx: Contexto) {
       }
     }
     if (op.sistema === 'invoice_manager' && op.tipo === 'registrar_compra' && nota) {
-      ctx.db.prepare('UPDATE compras SET referencia_invoice_manager = coalesce(referencia_invoice_manager, ?) WHERE id_compra = ?').run(nota, Number(op.entidad_id));
+      // La nota es el número de factura que Invoice Manager generó al registrar la compra (PURnn).
+      const pur = normalizarPUR(nota);
+      ctx.db.prepare('UPDATE compras SET referencia_invoice_manager = coalesce(referencia_invoice_manager, ?) WHERE id_compra = ?').run(pur, Number(op.entidad_id));
     }
     return { ok: true };
   });

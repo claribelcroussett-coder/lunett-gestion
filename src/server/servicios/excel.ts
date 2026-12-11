@@ -6,6 +6,7 @@ import { Hoja, Celda, letraColumna, patronFormula, texto, aFecha } from './tabla
 import { asegurarProducto } from './productos.js';
 import { asegurarProveedor, normalizarCodigo } from './compras.js';
 import { ErrorUsuario } from './documentos.js';
+import { fechaDMA } from '../dominio/fechas.js';
 
 // ---------------------------------------------------------------- Análisis
 
@@ -217,7 +218,12 @@ export interface MapeoHoja {
   fila_encabezado: number;
   proveedor?: string | null; // por defecto: nombre de la hoja
   moneda?: Moneda | null; // moneda de los costos de factura de la hoja (por defecto DOP)
-  /** Fechas dudosas (posible día/mes invertido, heredadas de la fila anterior): 'pendiente' (por defecto) o usar la sugerida. */
+  /**
+   * Celdas de fecha que Excel guardó con día y mes invertidos (las compras vecinas lo confirman):
+   * 'leer_dma' (por defecto: las fechas de Lunett son siempre día/mes/año) o 'pendiente'.
+   */
+  fechas_invertidas?: 'leer_dma' | 'pendiente' | null;
+  /** Filas sin fecha dentro de un bloque: 'pendiente' (por defecto) o usar la fecha de la fila anterior. */
   fechas_dudosas?: 'pendiente' | 'aceptar_sugeridas' | null;
   columnas: Partial<Record<Campo, number>>;
 }
@@ -569,7 +575,9 @@ function detectarPiezasCompuestas(h: Hoja, m: MapeoHoja, filas: FilaClasificada[
  *    filas de alrededor). Si solo la versión invertida encaja → se sugiere; si ninguna o ambas → pendiente.
  *  - Fila sin fecha dentro de un bloque continuo (misma referencia) → se sugiere la de la fila anterior.
  *  - Fecha muy fuera del orden de los números PUR → pendiente (posible error de escritura).
- * La sugerencia solo se usa si el usuario elige «aceptar fechas sugeridas» para esa hoja.
+ * Como en Lunett las fechas son siempre día/mes/año, una inversión confirmada por las vecinas se corrige (y se avisa);
+ * la hoja puede configurarse para dejarlas pendientes. Las ambiguas y las heredadas nunca se deciden solas
+ * (las heredadas solo si se elige «usar la fecha de la fila anterior»).
  */
 function resolverFechas(hojas: Hoja[], mapeo: Mapeo, filas: FilaClasificada[], leidas: Map<FilaClasificada, FechaLeida | null>) {
   const compras = filas.filter((f) => f.clasificacion === 'compra');
@@ -677,7 +685,13 @@ function resolverFechas(hojas: Hoja[], mapeo: Mapeo, filas: FilaClasificada[], l
           f.conflictos.push('Sin fecha de compra: el precio quedará pendiente de revisión.');
         }
       }
-      if (d.fecha_sugerida && mapeo[f.hoja]?.fechas_dudosas === 'aceptar_sugeridas') {
+      const mh = mapeo[f.hoja];
+      if (d.fecha_estado === 'invertida' && (mh?.fechas_invertidas ?? 'leer_dma') === 'leer_dma') {
+        // Regla de Lunett: las fechas son siempre día/mes/año. Si Excel guardó el mes como día, se corrige leyéndola como d/m/a.
+        d.fecha = d.fecha_sugerida;
+        d.fecha_estado = 'corregida_dma';
+        f.conflictos.push(`Se lee como día/mes/año: ${fechaLegible(d.fecha_sugerida as string)}.`);
+      } else if (d.fecha_estado === 'heredada' && mh?.fechas_dudosas === 'aceptar_sugeridas') {
         d.fecha = d.fecha_sugerida;
         f.conflictos.push(`Se usa la fecha sugerida ${fechaLegible(d.fecha_sugerida as string)} (elegido en el mapeo).`);
       }
@@ -771,7 +785,8 @@ export function resumenVistaPrevia(filas: FilaClasificada[]) {
     codigos_con_reposiciones: precios.filter((p) => p.compras > 1).length,
     fechas: {
       del_excel: estados('excel'),
-      invertidas_probables: estados('invertida'),
+      corregidas_dia_mes: estados('corregida_dma'),
+      invertidas_pendientes: estados('invertida'),
       heredadas: estados('heredada'),
       ambiguas: estados('ambigua'),
       fuera_de_orden: estados('fuera_de_orden'),
@@ -862,7 +877,7 @@ export function aplicarImportacion(db: DB, importacionId: number, usuarioId: num
           db.prepare('UPDATE compras SET fecha_compra = ? WHERE id_compra = ?').run(fechaGrupo, comp.id_compra);
           resumen.fechas_completadas++;
         } else if (comp.fecha_compra && fechaGrupo && comp.fecha_compra !== fechaGrupo) {
-          resumen.conflictos_fecha.push(`${d0.referencia_im ?? d0.proveedor} (hoja ${items[0].f.hoja}): el Excel dice ${fechaGrupo} y la compra tiene ${comp.fecha_compra}. No se cambió.`);
+          resumen.conflictos_fecha.push(`${d0.referencia_im ?? d0.proveedor} (hoja ${items[0].f.hoja}): el Excel dice ${fechaDMA(fechaGrupo)} y la compra tiene ${fechaDMA(comp.fecha_compra)}. No se cambió.`);
         }
       }
 
@@ -908,7 +923,7 @@ export function aplicarImportacion(db: DB, importacionId: number, usuarioId: num
           db.prepare('UPDATE lineas_compra SET origen_fila=?, origen_archivo=? WHERE id_linea_compra=?').run(f.fila, f.archivo, existente.id_linea_compra);
           if (d.precio_venta_final_cent != null && d.precio_venta_final_cent !== existente.precio_venta_final_cent) {
             if (existente.precio_aprobado_en) {
-              resumen.conflictos_precio.push(`${d.codigo_producto ?? d.descripcion} (hoja ${f.hoja}, fila ${f.fila}): el Excel dice ${d.precio_venta_final_cent / 100} y en la aplicación se aprobó ${existente.precio_venta_final_cent! / 100} el ${existente.precio_aprobado_en.slice(0, 10)}. No se sobrescribió.`);
+              resumen.conflictos_precio.push(`${d.codigo_producto ?? d.descripcion} (hoja ${f.hoja}, fila ${f.fila}): el Excel dice ${d.precio_venta_final_cent / 100} y en la aplicación se aprobó ${existente.precio_venta_final_cent! / 100} el ${fechaDMA(existente.precio_aprobado_en)}. No se sobrescribió.`);
             } else {
               db.prepare(`UPDATE lineas_compra SET precio_venta_final_cent=?, precio_estado='aprobado' WHERE id_linea_compra=?`).run(d.precio_venta_final_cent, existente.id_linea_compra);
               resumen.precios_actualizados++;

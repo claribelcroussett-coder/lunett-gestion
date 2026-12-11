@@ -314,7 +314,7 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
     const v = vp.json.vista_previa;
     expect(v.compras_agrupadas).toBe(5); // PUR10, PUR11, PUR12, bloque sin PUR, PUR13
     expect(v.compras_con_referencia_im).toBe(4);
-    expect(v.fechas.invertidas_probables).toBe(1);
+    expect(v.fechas.corregidas_dia_mes).toBe(1);
     expect(v.fechas.heredadas).toBe(1);
     expect(v.piezas_compuestas).toBe(1);
     const filas = (await e.pedir('GET', `/api/importaciones/${r.importacion.id}?clasificacion=compra`)).json.filas;
@@ -322,9 +322,9 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
     // Costos: el descuento se deduce del «Costo final» y no se aplica de nuevo; regalo = empaque; impuesto y tarjeta fuera del costo
     expect(f(2).datos).toMatchObject({ costo_unitario: '450', costo_neto_cent: 38250, descuento_pct: '15', empaque_unitario_cent: 8000, costo_total_unitario_cent: 46250, precio_sugerido_cent: 90000, precio_venta_final_cent: 105000, fecha: '2025-11-22', referencia_im: 'PUR10', secuencia: 10, proveedor: 'MED CRYSTAL', codigo_proveedor: 'ARP9-8' });
     expect(f(3).datos).toMatchObject({ descuento_pct: '20', costo_neto_cent: 16000 });
-    // 2025-07-12 entre noviembre y diciembre de 2025: se sugiere 07/12/2025 y queda pendiente (no se corrige sola)
-    expect(f(4).datos).toMatchObject({ fecha: null, fecha_sugerida: '2025-12-07', fecha_estado: 'invertida' });
-    expect(f(4).conflictos.join(' ')).toMatch(/día y mes invertidos/);
+    // 2025-07-12 entre noviembre y diciembre de 2025: Excel invirtió día y mes; las fechas de Lunett son día/mes/año → 07/12/2025, con aviso
+    expect(f(4).datos).toMatchObject({ fecha: '2025-12-07', fecha_sugerida: '2025-12-07', fecha_estado: 'corregida_dma' });
+    expect(f(4).conflictos.join(' ')).toMatch(/día y mes invertidos.*Se lee como día\/mes\/año: 07\/12\/2025/);
     // Pieza armada
     expect(f(6).conflictos.join(' ')).toMatch(/Pieza compuesta/);
     expect(f(7).datos.componente_de).toBe('M04');
@@ -334,13 +334,18 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
     expect(f(9).datos).toMatchObject({ fecha: null, fecha_sugerida: '2026-01-15', fecha_estado: 'heredada' });
     // Hoja en COP: costo en DOP tomado de la columna convertida del Excel
     expect(f(2, 'ROEL Colombia PLATA').datos).toMatchObject({ moneda_origen: 'COP', costo_neto_cent: 47883, empaque_unitario_cent: 5000, precio_venta_final_cent: 157000, fecha: '2025-11-14' });
-    // M01: la compra más reciente (PUR11) tiene fecha dudosa → precio pendiente, no se elige en silencio el de PUR10
-    expect(v.precios_pendientes.map((p: any) => p.codigo)).toContain('M01');
+    // M01 toma el precio de PUR11 (07/12/2025), la compra más reciente
+    expect(v.precios_pendientes.map((p: any) => p.codigo)).not.toContain('M01');
 
-    // Aceptando las fechas sugeridas, M01 toma el precio de PUR11 (07/12/2025)
+    // Si la hoja se configura para dejar pendientes las inversiones, M01 queda pendiente (no se elige en silencio el de PUR10)
+    const vpP = await e.pedir('PUT', `/api/importaciones/${r.importacion.id}/mapeo`, { mapeo: mapeoSugerido(r.analisis, { fechas_invertidas: 'pendiente' }) });
+    expect(vpP.json.vista_previa.precios_pendientes.map((p: any) => p.codigo)).toContain('M01');
+
+    // Usando la fecha de la fila anterior para las filas sin fecha
     const mapeo2 = mapeoSugerido(r.analisis, { fechas_dudosas: 'aceptar_sugeridas' });
     const vp2 = await e.pedir('PUT', `/api/importaciones/${r.importacion.id}/mapeo`, { mapeo: mapeo2 });
-    expect(vp2.json.vista_previa.precios_pendientes.map((p: any) => p.codigo)).not.toContain('M01');
+    expect(vp2.json.vista_previa.fechas.heredadas).toBe(1);
+    expect(vp2.json.vista_previa.precios_pendientes.map((p: any) => p.codigo)).not.toContain('M06');
     const ap = await e.pedir('POST', `/api/importaciones/${r.importacion.id}/aplicar`, {});
     expect(ap.json.resumen).toMatchObject({ compras_nuevas: 5, lineas_nuevas: 9 });
     const m01 = (await e.pedir('GET', '/api/productos/M01')).json;
@@ -361,11 +366,11 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
   it('una fecha corregida en el Excel no crea otra compra y no pisa la fecha guardada', async () => {
     const e = await crearEntorno();
     const r = await importar(e, await libroLunettReal());
-    const mapeo = mapeoSugerido(r.analisis);
+    const mapeo = mapeoSugerido(r.analisis, { fechas_invertidas: 'pendiente' });
     await e.pedir('PUT', `/api/importaciones/${r.importacion.id}/mapeo`, { mapeo });
     await e.pedir('POST', `/api/importaciones/${r.importacion.id}/aplicar`, {});
     const pur11 = (await e.pedir('GET', '/api/compras')).json.find((c: any) => c.referencia_invoice_manager === 'PUR11');
-    expect(pur11.fecha_compra).toBeNull(); // quedó pendiente
+    expect(pur11.fecha_compra).toBeNull(); // quedó pendiente (hoja configurada para no corregir inversiones)
     // La usuaria corrige la fecha en el Excel (texto 7/12/2025): la compra PUR11 se reconoce y se completa su fecha
     const r2 = await importar(e, await libroLunettReal({ fechaPUR11: '2025-12-07' }));
     await e.pedir('PUT', `/api/importaciones/${r2.importacion.id}/mapeo`, { mapeo });
@@ -373,5 +378,30 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
     expect(ap.json.resumen).toMatchObject({ compras_nuevas: 0, fechas_completadas: 1 });
     expect((await e.pedir('GET', '/api/compras')).json).toHaveLength(5);
     expect((await e.pedir('GET', `/api/compras/${pur11.id_compra}`)).json.compra.fecha_compra).toBe('2025-12-07');
+  });
+});
+
+describe('Fechas día/mes/año y facturas PUR de Invoice Manager', () => {
+  it('lee el texto como día/mes/año, rechaza fechas imposibles y normaliza el número PUR', async () => {
+    const { leerDMA, fechaDMA, normalizarPUR } = await import('../src/server/dominio/fechas.js');
+    expect(leerDMA('7/12/25')).toBe('2025-12-07');
+    expect(leerDMA('07/12/2025')).toBe('2025-12-07');
+    expect(leerDMA('25/9/26')).toBe('2026-09-25');
+    expect(leerDMA('31/02/2026')).toBeNull();
+    expect(leerDMA('12/25/2025')).toBeNull(); // mes 25: no es día/mes/año
+    expect(fechaDMA('2025-12-07')).toBe('07/12/2025');
+    expect(normalizarPUR(' pur 53 ')).toBe('PUR53');
+    expect(normalizarPUR('#PUR-007')).toBe('PUR7');
+  });
+
+  it('la misma factura PUR en dos compras se avisa como duplicado', async () => {
+    const e = await crearEntorno();
+    const a = (await e.pedir('POST', '/api/compras', { proveedor: 'Medcrystal' })).json.id_compra;
+    const b = (await e.pedir('POST', '/api/compras', { proveedor: 'Roel' })).json.id_compra;
+    expect((await e.pedir('PATCH', `/api/compras/${a}`, { referencia_invoice_manager: 'pur 90' })).status).toBe(200);
+    await e.pedir('PATCH', `/api/compras/${b}`, { referencia_invoice_manager: 'PUR90' });
+    const det = (await e.pedir('GET', `/api/compras/${b}`)).json;
+    expect(det.compra.referencia_invoice_manager).toBe('PUR90');
+    expect(det.duplicados.map((d: any) => d.motivo).join(' ')).toMatch(/Misma factura de Invoice Manager \(PUR90\)/);
   });
 });

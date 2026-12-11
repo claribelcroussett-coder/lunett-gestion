@@ -519,7 +519,7 @@ function RegistroOperaciones({ alCambiar }: { alCambiar: () => void }) {
                           className="mini primario"
                           disabled={ocupado}
                           onClick={() => {
-                            const nota = prompt(o.tipo === 'registrar_compra' ? 'Hecho. Referencia o número del registro en Invoice Manager (opcional):' : 'Nota (opcional):');
+                            const nota = prompt(o.tipo === 'registrar_compra' ? 'Hecho. Número de la factura de compra que generó Invoice Manager (ej.: PUR53):' : 'Nota (opcional):');
                             if (nota === null) return;
                             accion(`/api/sync/operaciones/${o.id}/manual`, { nota: nota || null }, 'Paso marcado como hecho.');
                           }}
