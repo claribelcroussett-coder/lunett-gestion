@@ -26,17 +26,33 @@ export const fecha = (f: string | null | undefined) => {
   const d = new Date(f);
   return Number.isNaN(d.getTime()) ? f : `${dos(d.getDate())}/${dos(d.getMonth() + 1)}/${d.getFullYear()}`;
 };
-/** Texto «d/m/aa» o «dd/mm/aaaa» → AAAA-MM-DD; null si está vacío; NaN si no es una fecha válida. */
+/**
+ * Texto de fecha en día/mes/año → AAAA-MM-DD; null si está vacío; NaN si no es una fecha válida.
+ * Acepta «7/12/25», «07/12/2025», «07-12-2025», «07.12.2025», «07 12 2025» y, como el teclado
+ * numérico del celular no tiene «/», también solo números: «07122025» o «071225».
+ */
 export function leerFechaDMA(t: string): string | null | typeof NaN {
   const s = t.trim();
   if (!s) return null;
-  const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(s);
+  const m = /^(\d{1,2})[/.\-\s]+(\d{1,2})[/.\-\s]+(\d{2}|\d{4})$/.exec(s) ?? /^(\d{2})(\d{2})(\d{4}|\d{2})$/.exec(s);
   if (!m) return NaN;
   const d = Number(m[1]), mes = Number(m[2]), a = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
   const x = new Date(Date.UTC(a, mes - 1, d));
   if (x.getUTCFullYear() !== a || x.getUTCMonth() !== mes - 1 || x.getUTCDate() !== d) return NaN;
   return `${a}-${dos(mes)}-${dos(d)}`;
 }
+
+/** Mientras se escriben solo números, agrega las barras: «10112026» → «10/11/2026». Borrar no se ve afectado. */
+export function formatearFechaAlEscribir(antes: string, ahora: string): string {
+  // Solo se reordena lo escrito como números (o con las barras que ya puso este formato);
+  // quien escribe sus propias barras, p. ej. «7/12/25», no se ve afectado.
+  if (ahora.length <= antes.length || !/^(\d*|\d{2}\/\d*|\d{2}\/\d{2}\/\d*)$/.test(ahora)) return ahora;
+  const n = ahora.replace(/\D/g, '').slice(0, 8);
+  if (n.length <= 2) return ahora;
+  if (n.length <= 4) return `${n.slice(0, 2)}/${n.slice(2)}`;
+  return `${n.slice(0, 2)}/${n.slice(2, 4)}/${n.slice(4)}`;
+}
+
 export const fechaHora = (f: string | null | undefined) => {
   if (!f) return '—';
   const d = new Date(f);
@@ -163,26 +179,40 @@ export function Cargando({ error }: { error?: string | null }) {
 /** Campo de fecha en día/mes/año (no depende del idioma del navegador). Guarda AAAA-MM-DD. */
 export function CampoFecha({ valor, onCambio, className, disabled }: { valor: string | null; onCambio: (iso: string | null) => void; className?: string; disabled?: boolean }) {
   const [t, setT] = useState(valor ? fecha(valor) : '');
+  const [tocado, setTocado] = useState(false);
   useEffect(() => setT(valor ? fecha(valor) : ''), [valor]);
   const v = leerFechaDMA(t);
   const malo = typeof v === 'number';
+  const aplicar = (texto: string) => {
+    const x = leerFechaDMA(texto);
+    if (typeof x !== 'number') {
+      onCambio(x);
+      if (x) setT(fecha(x));
+    }
+  };
   return (
-    <input
-      inputMode="numeric"
-      placeholder="dd/mm/aaaa"
-      title="Día/mes/año, por ejemplo 07/12/2025"
-      className={`${className ?? ''} ${malo ? 'incierto' : ''}`}
-      value={t}
-      disabled={disabled}
-      onChange={(e) => setT(e.target.value)}
-      onBlur={() => {
-        const x = leerFechaDMA(t);
-        if (typeof x !== 'number') {
-          onCambio(x);
-          if (x) setT(fecha(x));
-        }
-      }}
-    />
+    <>
+      <input
+        inputMode="numeric"
+        placeholder="dd/mm/aaaa"
+        title="Día/mes/año, por ejemplo 07/12/2025. En el celular basta con escribir los números: 07122025"
+        className={`${className ?? ''} ${malo && tocado ? 'incierto' : ''}`}
+        value={t}
+        disabled={disabled}
+        onChange={(e) => {
+          const nuevo = formatearFechaAlEscribir(t, e.target.value);
+          setT(nuevo);
+          setTocado(false);
+          // Con la fecha completa y válida se guarda en el borrador sin esperar a salir del campo.
+          if (/^\d{2}\/\d{2}\/\d{4}$/.test(nuevo)) aplicar(nuevo);
+        }}
+        onBlur={() => {
+          setTocado(true);
+          aplicar(t);
+        }}
+      />
+      {malo && tocado && <small style={{ color: 'var(--rojo)' }}>Fecha no válida. Escriba día, mes y año: 10/11/2026 o solo 10112026.</small>}
+    </>
   );
 }
 
