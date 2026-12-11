@@ -214,3 +214,12 @@ details summary { cursor: pointer; color: var(--oro-2); font-size: 0.85rem; }
 .siguiente-paso { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .siguiente-paso button { flex: 0 0 auto; }
 @media (max-width: 640px) { .siguiente-paso button { width: 100%; } }
+
+/* Desglose del precio sugerido por producto (fórmula de la factura). */
+.desglose-precios { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.desglose-precios li { border: 1px solid var(--linea); border-radius: 12px; padding: 12px 14px; background: #fffdf8; }
+.desglose-titulo { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.desglose-precios dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; font-variant-numeric: tabular-nums; }
+.desglose-precios dt { color: var(--gris); white-space: nowrap; }
+.desglose-precios dd { margin: 0; text-align: right; }
+.desglose-precios .total { font-weight: 700; color: var(--negro); border-top: 1px solid var(--linea); padding-top: 4px; }

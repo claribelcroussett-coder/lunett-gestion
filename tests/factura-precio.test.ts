@@ -119,3 +119,52 @@ describe('Factura → borrador → precio → código (sin pasos automáticos)',
     expect((r as { error: string }).error).toContain('5 MB');
   });
 });
+
+describe('Fórmula de precio escrita en la factura', () => {
+  it('base = (neto + envío unitario) × 2; tarjeta e impuesto sobre la misma base; + empaque; sin redondeo', async () => {
+    const { precioSugeridoFactura } = await import('../src/server/dominio/costos.js');
+    // Medcrystal: neto 387 + envío 13 = 400 × 2 = 800; tarjeta 5 % = 40; impuesto 18 % = 144; empaque 25 → 1,009
+    const p = precioSugeridoFactura({ neto_cent: 38_700, envio_unitario_cent: 1_300, tarjeta_pct: new D(5), impuesto_pct: new D(18), empaque_cent: 2_500 });
+    expect(p.desglose).toMatchObject({ base_cent: 80_000, tarjeta_cent: 4_000, impuesto_cent: 14_400, empaque_cent: 2_500, sugerido_cent: 100_900 });
+    // Centavos sin redondeo comercial: 333.33 → base 666.66; 5,5 % = 36.67 (36.6663)
+    const q = precioSugeridoFactura({ neto_cent: 33_333, envio_unitario_cent: 0, tarjeta_pct: new D('5.5'), impuesto_pct: new D(0), empaque_cent: 0 });
+    expect(q.cent).toBe(70_333);
+  });
+
+  it('se guarda en la factura, acepta cero, reparte el envío por cantidad, calcula sin código y conserva precios aprobados', async () => {
+    const llamadas: number[] = [];
+    const e = await crearEntorno({ extractor: async () => { llamadas.push(1); return { estado: 'fallida', error: 'no debe llamarse' }; } });
+    // Una regla de proveedor existente no debe imponerse si la factura trae sus valores.
+    const prov = await e.pedir('POST', '/api/proveedores', { nombre: 'MED CRYSTAL' });
+    await e.pedir('PUT', `/api/proveedores/${prov.json.id}/reglas`, { modelo_precio: 'excel_local', multiplicador: '2', regalo_precio_cent: 10_000, comision_tarjeta_pct: '7' });
+    const c = await e.pedir('POST', '/api/compras', { proveedor: 'Medcrystal', moneda: 'DOP' });
+    const id = c.json.id_compra ?? c.json.id;
+    await e.pedir('PUT', `/api/compras/${id}/lineas`, {
+      lineas: [
+        { descripcion_original: 'Aretes', cantidad_comprada: 20, costo_unitario_origen: '400', campos_inciertos: [] },
+        { descripcion_original: 'Collar', cantidad_comprada: 10, costo_unitario_origen: '361', campos_inciertos: [] },
+      ],
+    });
+    let d = (await e.pedir('PATCH', `/api/compras/${id}`, { envio_total_cent: 39_000, metodo_prorrateo: 'cantidad', empaque_unitario_cent: 0, tarjeta_pct: '0', impuesto_venta_pct: '0' })).json;
+    d = (await e.pedir('GET', `/api/compras/${id}`)).json;
+    expect(d.compra).toMatchObject({ empaque_unitario_cent: 0, tarjeta_pct: '0', impuesto_venta_pct: '0' });
+    expect(d.lineas.map((l: { envio_unitario_cent: number }) => l.envio_unitario_cent)).toEqual([1_300, 1_300]);
+    expect(d.lineas.map((l: { precio_sugerido_cent: number }) => l.precio_sugerido_cent)).toEqual([82_600, 74_800]); // (400+13)×2, (361+13)×2
+    expect(d.lineas[0].codigo_producto).toBeNull();
+
+    // Aprobar un precio final ajustado a mano; luego cambiar tarjeta/impuesto/empaque y recalcular.
+    await e.pedir('POST', `/api/compras/${id}/precios`, { precios: [{ id_linea_compra: d.lineas[0].id_linea_compra, precio_venta_final_cent: 85_000 }] });
+    await e.pedir('PATCH', `/api/compras/${id}`, { empaque_unitario_cent: 2_500, tarjeta_pct: '5', impuesto_venta_pct: '18' });
+    d = (await e.pedir('GET', `/api/compras/${id}`)).json;
+    // 826 base → +5 % 41.30 +18 % 148.68 + 25 = 1,040.98
+    expect(d.lineas[0].precio_sugerido_cent).toBe(104_098);
+    expect(d.lineas[0].desglose_precio).toMatchObject({ base_cent: 82_600, tarjeta_cent: 4_130, impuesto_cent: 14_868, empaque_cent: 2_500 });
+    expect(d.lineas[0]).toMatchObject({ precio_venta_final_cent: 85_000, precio_estado: 'aprobado' }); // el aprobado no cambia
+    expect(d.lineas[0].empaque_unitario_cent).toBe(2_500); // el empaque cuenta en el costo total
+    expect(d.lineas[0].costo_unitario_total_cent).toBe(40_000 + 1_300 + 2_500);
+    expect(llamadas).toHaveLength(0); // ningún cálculo llama al servicio de lectura
+    // Porcentaje fuera de rango: no se guarda
+    const mal = await e.pedir('PATCH', `/api/compras/${id}`, { tarjeta_pct: '-1' });
+    expect(mal.status).toBe(400);
+  });
+});

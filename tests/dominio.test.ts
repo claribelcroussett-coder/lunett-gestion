@@ -52,8 +52,9 @@ describe('Compra de prueba Medcrystal (factura real transcrita)', () => {
     expect(par.lineas[0].costo_unitario_total_cent).toBe(40_000);
   });
 
-  it('sin precio de venta: no inventa precio sugerido si no hay regla', () => {
-    expect(r.lineas.every((l) => l.precio_sugerido_cent === null)).toBe(true);
+  it('sin regla ni valores en la factura: sugerido = (neto + envío) × 2, sin tarjeta, impuesto ni redondeo', () => {
+    expect(r.lineas.every((l) => l.precio_sugerido_cent === (l.costo_unitario_neto_cent! + l.envio_unitario_cent!) * 2)).toBe(true);
+    expect(r.avisos.some((a) => a.codigo === 'itbis_venta_pendiente')).toBe(false);
   });
 });
 

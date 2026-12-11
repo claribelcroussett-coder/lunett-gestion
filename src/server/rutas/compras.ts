@@ -45,6 +45,9 @@ const EsquemaCabecera = z
     metodo_prorrateo: z.enum(['cantidad', 'valor', 'manual']).optional(),
     impuesto_tratamiento: z.enum(['incluido', 'no_aplica', 'agregar', 'pendiente']).optional(),
     impuesto_pct: decimalTxt,
+    empaque_unitario_cent: z.number().int().min(0).nullable().optional(),
+    tarjeta_pct: z.string().regex(/^\d+(\.\d+)?$/, 'Porcentaje con punto decimal').nullable().optional(),
+    impuesto_venta_pct: z.string().regex(/^\d+(\.\d+)?$/, 'Porcentaje con punto decimal').nullable().optional(),
     referencia_invoice_manager: opcionalTexto,
     notas: z.string().max(5000).nullable().optional(),
   })
@@ -75,11 +78,16 @@ function detalleCompra(ctx: Contexto, id: number) {
     compra: { ...obtenerCompra(ctx.db, id), extraccion_json: undefined },
     extraccion: compra.extraccion_json ? JSON.parse(compra.extraccion_json) : null,
     alertas_extraccion: compra.extraccion_alertas ? JSON.parse(compra.extraccion_alertas) : [],
-    lineas: lineasDe(ctx.db, id).map((l) => ({
-      ...l,
-      campos_inciertos: l.campos_inciertos ? JSON.parse(l.campos_inciertos) : [],
-      calculo_traza: l.calculo_traza ? JSON.parse(l.calculo_traza) : [],
-    })),
+    lineas: lineasDe(ctx.db, id).map((l, i) => {
+      // Desglose del precio sugerido (fórmula de la factura); solo si coincide con el sugerido guardado.
+      const dg = calculo.lineas[i]?.desglose_precio ?? null;
+      return {
+        ...l,
+        campos_inciertos: l.campos_inciertos ? JSON.parse(l.campos_inciertos) : [],
+        calculo_traza: l.calculo_traza ? JSON.parse(l.calculo_traza) : [],
+        desglose_precio: dg && dg.sugerido_cent === l.precio_sugerido_cent ? dg : null,
+      };
+    }),
     calculo: { ...calculo, lineas: undefined },
     duplicados: buscarDuplicados(ctx.db, compra),
     regla_proveedor: reglaDeProveedor(ctx.db, compra.proveedor),

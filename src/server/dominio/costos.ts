@@ -54,6 +54,15 @@ export interface CabeceraEntrada {
   metodo_prorrateo: MetodoProrrateo;
   impuesto_tratamiento: TratamientoImpuesto;
   impuesto_pct?: string | null;
+  /** Valores de precio escritos en esta factura. Si alguno tiene valor (también 0), se usa la fórmula de la factura. */
+  empaque_unitario_cent?: number | null;
+  tarjeta_pct?: string | null;
+  impuesto_venta_pct?: string | null;
+}
+
+/** ¿La factura tiene sus propios valores de precio? Vacío ≠ cero: cero cuenta como valor. */
+export function tienePrecioPorFactura(cab: Pick<CabeceraEntrada, 'empaque_unitario_cent' | 'tarjeta_pct' | 'impuesto_venta_pct'>): boolean {
+  return cab.empaque_unitario_cent != null || (cab.tarjeta_pct ?? '') !== '' || (cab.impuesto_venta_pct ?? '') !== '';
 }
 
 export interface LineaEntrada {
@@ -81,7 +90,54 @@ export interface LineaResultado {
   costo_unitario_total_cent: number | null;
   ajuste_redondeo_cent: number;
   precio_sugerido_cent: number | null;
+  /** Desglose del precio sugerido con la fórmula de la factura (centavos). */
+  desglose_precio?: DesglosePrecio | null;
   traza: string[];
+}
+
+export interface DesglosePrecio {
+  neto_cent: number;
+  envio_unitario_cent: number;
+  base_cent: number;
+  tarjeta_pct: string;
+  tarjeta_cent: number;
+  impuesto_pct: string;
+  impuesto_cent: number;
+  empaque_cent: number;
+  sugerido_cent: number;
+}
+
+/**
+ * Fórmula de la factura (definida por la propietaria):
+ *   Base            = (costo unitario neto + envío unitario repartido) × 2
+ *   Precio sugerido = Base + Base × % tarjeta + Base × % impuesto + empaque por unidad
+ * Ambos porcentajes sobre la misma base. Sin redondeo comercial: solo al centavo.
+ */
+export function precioSugeridoFactura(e: { neto_cent: number; envio_unitario_cent: number; tarjeta_pct: Dec; impuesto_pct: Dec; empaque_cent: number }): { cent: number; desglose: DesglosePrecio; traza: string[] } {
+  const base = new D(e.neto_cent + e.envio_unitario_cent).mul(2);
+  const tarjeta = base.mul(e.tarjeta_pct).div(100);
+  const impuesto = base.mul(e.impuesto_pct).div(100);
+  const total = base.add(tarjeta).add(impuesto).add(e.empaque_cent);
+  const c = (x: Dec) => x.toDecimalPlaces(0, D.ROUND_HALF_UP).toNumber();
+  const desglose: DesglosePrecio = {
+    neto_cent: e.neto_cent,
+    envio_unitario_cent: e.envio_unitario_cent,
+    base_cent: c(base),
+    tarjeta_pct: e.tarjeta_pct.toString(),
+    tarjeta_cent: c(tarjeta),
+    impuesto_pct: e.impuesto_pct.toString(),
+    impuesto_cent: c(impuesto),
+    empaque_cent: e.empaque_cent,
+    sugerido_cent: c(total),
+  };
+  const traza = [
+    `Base = (neto ${formatoRD(e.neto_cent)} + envío ${formatoRD(e.envio_unitario_cent)}) × 2 = ${formatoRD(desglose.base_cent)}`,
+    `+ tarjeta ${desglose.tarjeta_pct} % de la base = ${formatoRD(desglose.tarjeta_cent)}`,
+    `+ impuesto ${desglose.impuesto_pct} % de la base = ${formatoRD(desglose.impuesto_cent)}`,
+    `+ empaque ${formatoRD(e.empaque_cent)}`,
+    `Precio sugerido = ${formatoRD(desglose.sugerido_cent)} (sin redondear)`,
+  ];
+  return { cent: desglose.sugerido_cent, desglose, traza };
 }
 
 export interface Aviso {
@@ -248,7 +304,17 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     }
   }
 
-  const empaqueUnit = regla?.empaque_unitario_cent ?? 0;
+  // Fórmula de la factura: se usa si la factura tiene sus valores, o si el proveedor no tiene regla de precio.
+  const reglaConPrecio = !!regla && (regla.modelo_precio === 'excel_local' || regla.modelo_precio === 'excel_importacion' || !!aDecimal(regla.multiplicador)?.gt(0));
+  const porFactura = tienePrecioPorFactura(cab) || !reglaConPrecio;
+  const tarjetaFact = aDecimal(cab.tarjeta_pct) ?? new D(0);
+  const impuestoFact = aDecimal(cab.impuesto_venta_pct) ?? new D(0);
+  if (porFactura) {
+    if (tarjetaFact.lt(0) || tarjetaFact.gt(100)) bloqueo('tarjeta_invalida', 'El % de tarjeta de la factura debe estar entre 0 y 100.');
+    if (impuestoFact.lt(0) || impuestoFact.gt(100)) bloqueo('impuesto_venta_invalido', 'El % de impuesto de la factura debe estar entre 0 y 100.');
+    if ((cab.empaque_unitario_cent ?? 0) < 0) bloqueo('empaque_invalido', 'El empaque por unidad no puede ser negativo.');
+  }
+  const empaqueUnit = porFactura && cab.empaque_unitario_cent != null ? cab.empaque_unitario_cent : (regla?.empaque_unitario_cent ?? 0);
   const otrosUnitRegla = regla?.otros_unitarios_cent ?? 0;
   const multiplicador = aDecimal(regla?.multiplicador);
   const comision = aDecimal(regla?.comision_tarjeta_pct);
@@ -259,7 +325,7 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
   const multExcel = multiplicador && multiplicador.gt(0) ? multiplicador : new D(2);
   const itbisVenta: ItbisVenta = regla?.itbis_venta ?? 'pendiente';
   const itbisVentaPct = aDecimal(regla?.itbis_venta_pct) ?? new D(18);
-  if (esExcel && itbisVenta === 'pendiente')
+  if (esExcel && !porFactura && itbisVenta === 'pendiente')
     alerta('itbis_venta_pendiente', 'El precio sugerido no incluye ITBIS: confirme en la regla del proveedor (Configuración) si se suma al precio de venta.');
 
   let impuestosAgregados = 0;
@@ -305,7 +371,7 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     if (otrosLinea || otrosUnitRegla) r.traza.push(`Otros costos: ${formatoRD(otrosUnitRep)} repartidos + ${formatoRD(otrosUnitRegla)} de la regla del proveedor`);
 
     r.empaque_unitario_cent = empaqueUnit;
-    if (empaqueUnit) r.traza.push(`Empaque (regla del proveedor): ${formatoRD(empaqueUnit)} por unidad`);
+    if (empaqueUnit) r.traza.push(`Empaque${porFactura && cab.empaque_unitario_cent != null ? ' (de esta factura)' : ' (regla del proveedor)'}: ${formatoRD(empaqueUnit)} por unidad`);
 
     // Impuesto: solo se agrega si se indica expresamente
     let impUnit = 0;
@@ -325,8 +391,13 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     r.costo_unitario_total_cent = total;
     r.traza.push(`Costo total unitario = ${formatoRD(total)}`);
 
-    // Precio sugerido (solo si hay regla de precio). Nunca sustituye al precio aprobado.
-    if (esExcel) {
+    // Precio sugerido. Nunca sustituye al precio aprobado ni se redondea solo.
+    if (porFactura) {
+      const p = precioSugeridoFactura({ neto_cent: netoUnitCent, envio_unitario_cent: envUnit, tarjeta_pct: tarjetaFact, impuesto_pct: impuestoFact, empaque_cent: empaqueUnit });
+      r.precio_sugerido_cent = p.cent;
+      r.desglose_precio = p.desglose;
+      r.traza.push(...p.traza);
+    } else if (esExcel) {
       const costoFactura = decimalACentavos(unitOrigen.mul(tasaEfectiva));
       const p = precioSugeridoExcel({
         modelo: modelo as 'excel_local' | 'excel_importacion',

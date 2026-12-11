@@ -25,6 +25,9 @@ export interface Compra {
   metodo_prorrateo: MetodoProrrateo;
   impuesto_tratamiento: TratamientoImpuesto;
   impuesto_pct: string | null;
+  empaque_unitario_cent: number | null;
+  tarjeta_pct: string | null;
+  impuesto_venta_pct: string | null;
   documento_original: string | null;
   huella_archivo: string | null;
   estado_compra: 'borrador' | 'en_revision' | 'confirmada' | 'referencia_historica' | 'anulada';
@@ -163,6 +166,9 @@ export interface DatosCabecera {
   metodo_prorrateo?: MetodoProrrateo;
   impuesto_tratamiento?: TratamientoImpuesto;
   impuesto_pct?: string | null;
+  empaque_unitario_cent?: number | null;
+  tarjeta_pct?: string | null;
+  impuesto_venta_pct?: string | null;
   referencia_invoice_manager?: string | null;
   notas?: string | null;
 }
@@ -340,6 +346,9 @@ function cabeceraEntrada(c: Compra): CabeceraEntrada {
     metodo_prorrateo: c.metodo_prorrateo,
     impuesto_tratamiento: c.impuesto_tratamiento,
     impuesto_pct: c.impuesto_pct,
+    empaque_unitario_cent: c.empaque_unitario_cent,
+    tarjeta_pct: c.tarjeta_pct,
+    impuesto_venta_pct: c.impuesto_venta_pct,
   };
 }
 

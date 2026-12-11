@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, enlaceDocumento, ErrorApi } from '../api';
 import { SelectorCodigo } from '../componentes/SelectorCodigo';
@@ -33,6 +33,17 @@ interface Linea {
   origen_fila?: number | null;
   categoria_propuesta?: string | null;
   codigo_pendiente_motivo?: string | null;
+  desglose_precio?: {
+    neto_cent: number;
+    envio_unitario_cent: number;
+    base_cent: number;
+    tarjeta_pct: string;
+    tarjeta_cent: number;
+    impuesto_pct: string;
+    impuesto_cent: number;
+    empaque_cent: number;
+    sugerido_cent: number;
+  } | null;
 }
 interface Aviso {
   tipo: 'bloqueo' | 'alerta';
@@ -117,6 +128,7 @@ export default function CompraDetalle() {
   const [dupConfirmar, setDupConfirmar] = useState<Detalle['duplicados'] | null>(null);
   const [verTraza, setVerTraza] = useState(false);
   const [selector, setSelector] = useState<number | null>(null);
+  const preciosServidor = useRef<Record<number, number | null>>({});
 
   // Códigos ya elegidos en las demás líneas (para no proponer dos veces el mismo código nuevo).
   const reservados = useMemo(
@@ -139,7 +151,18 @@ export default function CompraDetalle() {
     if (!d) return;
     setCab({ ...d.compra });
     setLineas(d.lineas.map((l) => ({ ...l })));
-    setPrecios(Object.fromEntries(d.lineas.map((l) => [l.id_linea_compra!, l.precio_venta_final_cent ?? null])));
+    // Los precios finales escritos y aún sin aprobar se conservan al recalcular.
+    setPrecios((antes) => {
+      const servidorAntes = preciosServidor.current;
+      const nuevo: Record<number, number | null> = {};
+      for (const l of d.lineas) {
+        const idl = l.id_linea_compra!;
+        const escrito = idl in antes && antes[idl] !== (servidorAntes[idl] ?? null);
+        nuevo[idl] = escrito ? antes[idl] : (l.precio_venta_final_cent ?? null);
+      }
+      preciosServidor.current = Object.fromEntries(d.lineas.map((l) => [l.id_linea_compra!, l.precio_venta_final_cent ?? null]));
+      return nuevo;
+    });
     setSucio(false);
   }, [d]);
 
@@ -161,12 +184,12 @@ export default function CompraDetalle() {
 
   async function guardar() {
     const malos = lineas.flatMap((l, i) => (['costo_unitario_origen', 'importe_linea_origen', 'descuento_pct'] as const).filter((k) => !valido(l[k])).map((k) => `línea ${i + 1}: ${k}`));
-    if (malos.length || !valido(cab.tasa_cambio_dop ?? null) || !valido(cab.impuesto_pct ?? null)) {
+    if (malos.length || !valido(cab.tasa_cambio_dop ?? null) || !valido(cab.impuesto_pct ?? null) || !valido(cab.tarjeta_pct ?? null) || !valido(cab.impuesto_venta_pct ?? null)) {
       avisar(`Revise los números (use punto decimal): ${malos.join(', ')}`, true);
       return;
     }
     const campos = editable
-      ? ['numero_factura', 'fecha_compra', 'secuencia_compra', 'moneda', 'tasa_cambio_dop', 'subtotal_mercancia_cent', 'descuento_general_cent', 'envio_total_cent', 'otros_cargos_cent', 'impuestos_factura_cent', 'total_pagado_cent', 'metodo_prorrateo', 'impuesto_tratamiento', 'impuesto_pct', 'referencia_invoice_manager', 'notas', 'proveedor']
+      ? ['numero_factura', 'fecha_compra', 'secuencia_compra', 'moneda', 'tasa_cambio_dop', 'subtotal_mercancia_cent', 'descuento_general_cent', 'envio_total_cent', 'otros_cargos_cent', 'impuestos_factura_cent', 'total_pagado_cent', 'metodo_prorrateo', 'impuesto_tratamiento', 'impuesto_pct', 'empaque_unitario_cent', 'tarjeta_pct', 'impuesto_venta_pct', 'referencia_invoice_manager', 'notas', 'proveedor']
       : ['numero_factura', 'fecha_compra', 'secuencia_compra', 'referencia_invoice_manager', 'notas'];
     const cuerpo: Record<string, unknown> = {};
     for (const k of campos) if (cab[k] !== c[k]) cuerpo[k] = cab[k] === '' ? null : cab[k];
@@ -354,20 +377,8 @@ export default function CompraDetalle() {
                 <CampoPesos valor={cab.total_pagado_cent ?? null} disabled={!editable} onCambio={(v) => cambiarCab('total_pagado_cent', v)} />
               </label>
               <label className="campo">
-                <span>Envío total (RD$)</span>
-                <CampoPesos valor={cab.envio_total_cent ?? 0} disabled={!editable} onCambio={(v) => cambiarCab('envio_total_cent', v ?? 0)} />
-              </label>
-              <label className="campo">
                 <span>Otros cargos (RD$)</span>
                 <CampoPesos valor={cab.otros_cargos_cent ?? 0} disabled={!editable} onCambio={(v) => cambiarCab('otros_cargos_cent', v ?? 0)} />
-              </label>
-              <label className="campo">
-                <span>Reparto del envío</span>
-                <select value={cab.metodo_prorrateo ?? 'cantidad'} disabled={!editable} onChange={(e) => cambiarCab('metodo_prorrateo', e.target.value)}>
-                  <option value="cantidad">Por cantidad</option>
-                  <option value="valor">Por valor neto</option>
-                  <option value="manual">Manual</option>
-                </select>
               </label>
               <label className="campo">
                 <span>Impuestos (ITBIS)</span>
@@ -397,16 +408,93 @@ export default function CompraDetalle() {
               <p className="tenue" style={{ marginTop: 10 }}>
                 <small>
                   Se aplican las reglas del proveedor configuradas en <Link to="/configuracion">Configuración</Link>
-                  {d.regla_proveedor.modelo_precio === 'excel_local'
-                    ? ' (precio sugerido como en el Excel, proveedor local)'
-                    : d.regla_proveedor.modelo_precio === 'excel_importacion'
-                      ? ' (precio sugerido como en el Excel, importación)'
-                      : d.regla_proveedor.multiplicador
-                        ? ` (precio sugerido: costo × ${d.regla_proveedor.multiplicador})`
-                        : ' (sin regla de precio: no se sugiere precio)'}
+                  {c.empaque_unitario_cent != null || (c.tarjeta_pct ?? '') !== '' || (c.impuesto_venta_pct ?? '') !== '' ||
+                  !(d.regla_proveedor.modelo_precio === 'excel_local' || d.regla_proveedor.modelo_precio === 'excel_importacion' || Number(d.regla_proveedor.multiplicador) > 0)
+                    ? ' para descuento, moneda y otros costos. El precio sugerido usa los valores de esta factura'
+                    : d.regla_proveedor.modelo_precio === 'excel_local'
+                      ? ' (precio sugerido como en el Excel, proveedor local, mientras esta factura no tenga sus propios valores de precio)'
+                      : d.regla_proveedor.modelo_precio === 'excel_importacion'
+                        ? ' (precio sugerido como en el Excel, importación, mientras esta factura no tenga sus propios valores de precio)'
+                        : ` (precio sugerido: costo × ${d.regla_proveedor.multiplicador}, mientras esta factura no tenga sus propios valores de precio)`}
                   . Vea «Ver cálculo paso a paso» para cada línea.
                 </small>
               </p>
+            )}
+          </div>
+
+          <div className="tarjeta">
+            <h2>Precio sugerido de esta factura</h2>
+            <p className="tenue">
+              <small>
+                <strong>Base</strong> = (costo unitario neto + envío por unidad) × 2. <strong>Sugerido</strong> = base + base × % tarjeta + base × % impuesto + empaque por unidad. Sin redondeo: usted ajusta y aprueba el precio final.
+              </small>
+            </p>
+            <div className="campos">
+              <label className="campo">
+                <span>Envío total (RD$)</span>
+                <CampoPesos valor={cab.envio_total_cent ?? 0} disabled={!editable} onCambio={(v) => cambiarCab('envio_total_cent', v ?? 0)} />
+              </label>
+              <label className="campo">
+                <span>Reparto del envío</span>
+                <select value={cab.metodo_prorrateo ?? 'cantidad'} disabled={!editable} onChange={(e) => cambiarCab('metodo_prorrateo', e.target.value)}>
+                  <option value="cantidad">Por cantidad</option>
+                  <option value="valor">Por valor neto</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </label>
+              <label className="campo">
+                <span>Empaque por unidad (RD$)</span>
+                <CampoPesos valor={cab.empaque_unitario_cent ?? null} placeholder="0" disabled={!editable} onCambio={(v) => cambiarCab('empaque_unitario_cent', v)} />
+              </label>
+              <label className="campo">
+                <span>% tarjeta</span>
+                <input inputMode="decimal" placeholder="0" value={cab.tarjeta_pct ?? ''} disabled={!editable} onChange={(e) => cambiarCab('tarjeta_pct', decimal(e.target.value))} />
+              </label>
+              <label className="campo">
+                <span>% impuesto</span>
+                <input inputMode="decimal" placeholder="0" value={cab.impuesto_venta_pct ?? ''} disabled={!editable} onChange={(e) => cambiarCab('impuesto_venta_pct', decimal(e.target.value))} />
+              </label>
+            </div>
+            {editable && (
+              <div className="acciones" style={{ marginTop: 12 }}>
+                <button className="primario" disabled={ocupado || !sucio} onClick={guardar}>
+                  Guardar y recalcular
+                </button>
+              </div>
+            )}
+            {d.lineas.some((l) => l.desglose_precio) && (
+              <ul className="desglose-precios">
+                {d.lineas.map((l, i) =>
+                  l.desglose_precio ? (
+                    <li key={l.id_linea_compra ?? i}>
+                      <div className="desglose-titulo">
+                        <strong>
+                          {i + 1}. {l.descripcion_original || 'Sin descripción'}
+                        </strong>
+                        <span className="tenue">{l.codigo_producto || 'código pendiente'}</span>
+                      </div>
+                      <dl>
+                        <dt>Neto + envío</dt>
+                        <dd>
+                          {rd(l.desglose_precio.neto_cent)} + {rd(l.desglose_precio.envio_unitario_cent)}
+                        </dd>
+                        <dt>Base (× 2)</dt>
+                        <dd>{rd(l.desglose_precio.base_cent)}</dd>
+                        <dt>Tarjeta {l.desglose_precio.tarjeta_pct} %</dt>
+                        <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
+                        <dt>Impuesto {l.desglose_precio.impuesto_pct} %</dt>
+                        <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
+                        <dt>Empaque</dt>
+                        <dd>{rd(l.desglose_precio.empaque_cent)}</dd>
+                        <dt className="total">Sugerido</dt>
+                        <dd className="total">{rd(l.desglose_precio.sugerido_cent)}</dd>
+                        <dt>Precio final</dt>
+                        <dd>{l.precio_venta_final_cent != null ? `${rd(l.precio_venta_final_cent)}${l.precio_estado === 'aprobado' ? ' ✓ aprobado' : ''}` : 'sin aprobar'}</dd>
+                      </dl>
+                    </li>
+                  ) : null,
+                )}
+              </ul>
             )}
           </div>
 

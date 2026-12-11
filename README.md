@@ -197,6 +197,17 @@ Cada línea de la compra tiene un botón **Buscar** que abre el buscador de cód
 - Reutilizar un código no modifica su ficha. Un código nuevo crea su ficha al confirmar la compra, con la categoría elegida.
 - Al aprobar precios, las líneas con precio aprobado y sin código se señalan con «Siguiente paso: Buscar código». Nunca se asigna un código ni se confirma la compra sin que usted lo pida.
 
+### Precio sugerido de cada factura
+
+En cada compra, la sección **«Precio sugerido de esta factura»** guarda en esa factura: envío total y su reparto, empaque por unidad, % de tarjeta y % de impuesto (todos aceptan cero). Para cada producto, aunque su código esté pendiente:
+
+- **Base** = (costo unitario neto + envío por unidad repartido) × 2
+- **Precio sugerido** = base + base × % tarjeta + base × % impuesto + empaque por unidad
+
+Ambos porcentajes van sobre la misma base. No hay redondeo comercial; solo se lleva al centavo. «Guardar y recalcular» actualiza los sugeridos y muestra el desglose por producto, sin volver a leer la factura. Los precios finales aprobados y los escritos sin aprobar se conservan. El empaque también cuenta en el costo total por unidad.
+
+Esta fórmula se usa siempre que la factura tenga alguno de esos valores, o cuando el proveedor no tenga regla de precio. Solo si la factura los deja vacíos y el proveedor tiene una regla de precio, se usa esa regla (abajo).
+
 ### Regla de precio sugerido como en el Excel
 
 En **Configuración → Reglas por proveedor**, «Regla de precio sugerido» ofrece:
