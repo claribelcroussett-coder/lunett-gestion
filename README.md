@@ -1,0 +1,162 @@
+# Lunett Gestión
+
+Aplicación privada de Lunett Studio para cargar facturas de compra, calcular costos con trazabilidad, aprobar precios y llevar esos datos al Excel de inventario, a Simple Invoice Manager y a la tienda www.lunettstudio.com (WhatAlo).
+
+- **Servidor:** Node.js 22 + TypeScript, Fastify, SQLite (archivo duradero, modo WAL), documentos privados en disco.
+- **Interfaz:** React en español, adaptable a celular y computadora.
+- **Dinero:** importes en centavos enteros y aritmética decimal (`decimal.js`); los repartos cuadran al centavo.
+
+---
+
+## 1. Qué hace hoy
+
+| Área | Estado |
+|---|---|
+| Carga de facturas PDF/JPG/PNG y foto desde el celular, original guardado en privado | Operativo |
+| Lectura automática de facturas (Claude, Anthropic) | Necesita `ANTHROPIC_API_KEY`. Sin ella: entrada manual con el aviso «Lectura automática pendiente de configuración» |
+| Revisión junto al documento, tabla editable, datos dudosos en ámbar, cuadre contra el total | Operativo |
+| Duplicados por proveedor + número de factura y por huella del archivo | Operativo |
+| Prorrateo del envío por cantidad, por valor o manual, exacto al centavo | Operativo |
+| Reglas por proveedor: descuento, moneda, envío, empaque, otros, impuestos, comisión de tarjeta, multiplicador y redondeo | Operativo |
+| Aprobación de precios (el sugerido nunca reemplaza al final sin su aprobación) | Operativo |
+| Precio vigente: compra confirmada más reciente por fecha y secuencia; sin fecha o empate → «Por revisar» | Operativo |
+| Importador del Excel con vista previa, mapeo por hoja, fórmulas y conflictos | Operativo (subiendo el archivo) |
+| Catálogo, clases (venta / empaque / uso interno), piezas armadas, fotos | Operativo |
+| Existencias y ventas de Invoice Manager | Operativo por archivos exportados (no tiene API pública) |
+| Carga de productos en Invoice Manager | Genera el archivo con **su plantilla oficial**; cargarlo en Invoice Manager es manual |
+| WhatAlo: leer, vincular, crear, actualizar precios/descripciones/fotos, fijar existencias | Implementado con el SDK oficial; necesita `WHATALO_API_KEY` |
+| OneDrive (Excel) y Google Drive (fotos) | Implementado con OAuth oficial de solo lectura; necesita registrar las aplicaciones |
+
+---
+
+## 2. Instalación
+
+Requisitos: Node.js 22 o superior, y en Linux las herramientas de compilación para `better-sqlite3` si no hay binario precompilado (`build-essential`, `python3`).
+
+```bash
+git clone <repositorio> lunett-gestion
+cd lunett-gestion
+npm ci                     # instala todo (también lo necesario para compilar la interfaz)
+cp .env.example .env       # y complete los valores (ver sección 3)
+npm run build              # compila la interfaz web en dist/web
+npm run migrar             # crea o actualiza la base de datos
+npm run usuario:crear -- --email "$OWNER_EMAIL" --nombre "Su nombre"
+npm start                  # http://127.0.0.1:3000
+```
+
+`usuario:crear` pide la contraseña por la terminal (mínimo 12 caracteres); nunca se pasa en la línea de comandos. Ejecutarlo de nuevo restablece la contraseña.
+
+### Desarrollo
+
+```bash
+npm run dev       # servidor en :3000 con recarga
+npm run dev:web   # interfaz en :5173 (redirige /api al servidor)
+npm test          # pruebas automáticas
+npm run typecheck
+```
+
+---
+
+## 3. Variables de entorno
+
+Todas están en [`.env.example`](.env.example), sin valores. El archivo `.env` vive solo en el servidor; está excluido de git. Los secretos no se escriben en los registros (el registro oculta cookies, cabeceras de autorización y claves).
+
+| Variable | Obligatoria | Para qué |
+|---|---|---|
+| `SESSION_SECRET` | Sí | Firma de enlaces temporales a documentos. `openssl rand -hex 32` |
+| `APP_ENCRYPTION_KEY` | Sí | Cifra (AES-256-GCM) los permisos de OneDrive y Google. `openssl rand -base64 32` |
+| `OWNER_EMAIL` | Sí | Única cuenta con acceso |
+| `DATA_DIR` | Recomendada | Carpeta duradera de datos, fuera del repositorio (por defecto `./datos`) |
+| `APP_URL_PUBLICA` | Para OAuth y fotos web | `https://…` pública de la aplicación |
+| `PORT`, `HOST` | No | Por defecto 3000 y 127.0.0.1 |
+| `EXTRACCION_PROVEEDOR`, `ANTHROPIC_API_KEY`, `EXTRACCION_MODELO` | Para lectura automática | `EXTRACCION_PROVEEDOR=anthropic`; modelo por defecto `claude-opus-5-5` |
+| `WHATALO_API_KEY`, `WHATALO_API_URL` | Para la tienda | Clave de la tienda `wk_live_…` |
+| `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_TENANT` | Para OneDrive | Registro en Microsoft Entra |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Para Google Drive | Proyecto en Google Cloud |
+
+En producción la aplicación no arranca si faltan `SESSION_SECRET`, `APP_ENCRYPTION_KEY` u `OWNER_EMAIL`.
+
+---
+
+## 4. Base de datos y migraciones
+
+- Archivo: `DATA_DIR/lunett.db` (SQLite). Documentos: `DATA_DIR/archivos/` (permisos 0600).
+- Migraciones en `src/server/migraciones/NNN_nombre.sql`. Se aplican en orden y quedan anotadas en la tabla `migraciones`; `npm run migrar` (y cada arranque) aplica solo las pendientes.
+- Para un cambio de esquema: crear `002_descripcion.sql` nuevo. Nunca editar una migración ya aplicada.
+
+---
+
+## 5. Respaldo y recuperación
+
+```bash
+npm run respaldo                               # copia en DATA_DIR/respaldos/AAAA-MM-DD-HH-MM/
+npm run respaldo -- --destino /ruta/externa    # recomendado: otro disco o una carpeta sincronizada
+```
+
+El respaldo usa la copia en caliente de SQLite (no hace falta detener la aplicación), copia los documentos y comprueba la integridad del resultado. Programe un respaldo diario, por ejemplo con cron:
+
+```
+15 3 * * * cd /ruta/lunett-gestion && npm run respaldo -- --destino /respaldos/lunett >> /var/log/lunett-respaldo.log 2>&1
+```
+
+**Recuperar:** detenga la aplicación y copie `lunett.db` y la carpeta `archivos/` del respaldo dentro de `DATA_DIR`. Después, arranque la aplicación.
+
+---
+
+## 6. Puesta en marcha
+
+1. Servidor con HTTPS: un proxy inverso (Caddy, Nginx) delante de `127.0.0.1:3000`. La cookie de sesión es `Secure` en producción.
+2. Variables obligatorias, `npm run build`, `npm run usuario:crear`, `npm start` como servicio (systemd o pm2) con reinicio automático.
+3. Primer uso:
+   1. **Configuración** → proveedores y sus reglas (sin multiplicador no se sugiere precio).
+   2. **Compras y facturas → Importar Excel de inventario**. Revise el mapeo de cada hoja, las fórmulas detectadas y los conflictos, y aplique. Las compras del Excel quedan como **referencias históricas**: no suman inventario.
+   3. **Inventario y ventas** → importe las existencias y ventas exportadas de Invoice Manager (indique la fecha de corte).
+   4. **Conexiones** → configure WhatAlo, lea el catálogo y **vincule** los productos existentes con su código Lunett antes de proponer cambios.
+4. Programe el respaldo diario.
+
+---
+
+## 7. Integraciones
+
+### Lectura automática de facturas (Anthropic)
+`EXTRACCION_PROVEEDOR=anthropic` y `ANTHROPIC_API_KEY`. Se envía el documento y se pide un resultado estructurado. Las instrucciones prohíben inventar valores: lo ilegible vuelve vacío y marcado como dudoso. La lectura solo crea un **borrador**. Para confirmar la compra hay que revisarlo, y los datos dudosos impiden confirmar hasta corregirlos o marcarlos como revisados. Está activado el respaldo automático de modelo del servidor (`fallbacks: "default"`) para el caso de que el modelo principal rechace una petición.
+
+### WhatAlo (www.lunettstudio.com)
+- Se usa el **SDK oficial** `@whatalo/plugin-sdk` (API REST `https://api.whatalo.com/v1`, cabecera `X-API-Key`). Cree en el panel de WhatAlo una clave con permisos de lectura y escritura de productos, categorías e inventario.
+- Nunca se crea otra tienda ni se cambia la página. Los productos existentes se **vinculan** a su código Lunett y conservan su identificador y URL.
+- Todo cambio se muestra antes como vista previa y espera su aprobación. Más adelante puede activar la aprobación automática para productos con ficha aprobada.
+- La API no admite claves de idempotencia. Antes de crear un producto se busca por SKU (código Lunett). Ante una respuesta incierta (tiempo agotado, error 5xx), se comprueba en la tienda antes de repetir.
+- Si el producto cambió en la tienda después de la última lectura, la operación queda en **Conflicto**: no se sobrescribe sin su confirmación.
+- **Limitaciones del proveedor:** la API no permite cambiar la categoría de un producto ya creado, así que ese cambio es manual. La API no devuelve la URL pública: se construye con la plantilla que usted indique (`https://…/{slug}`), que debe comprobar con un enlace real. Para enviar fotos, WhatAlo necesita descargarlas: hace falta `APP_URL_PUBLICA`, y solo se exponen las fotos aprobadas (no «Original») de productos para vender marcados para la web, mediante un enlace no adivinable.
+- Las existencias se envían solo desde la última exportación de Invoice Manager ya aplicada, como cantidad absoluta, así que reintentar no descuenta dos veces.
+
+### Simple Invoice Manager (Tacktile)
+No hay una API pública documentada para esta aplicación. La integración es por archivos, **sin sincronización continua**:
+- **Existencias y ventas:** expórtelas desde Invoice Manager y súbalas en *Inventario y ventas*. Las ventas se identifican por documento y línea: volver a importar el mismo archivo no las duplica.
+- **Productos:** suba una vez la plantilla oficial de carga masiva que se descarga desde Invoice Manager y confirme sus columnas. La aplicación genera una copia rellenada con los productos que tienen precio vigente. Usted la carga en Invoice Manager y marca el paso como hecho.
+- **Compras nuevas:** al confirmar una compra queda un paso manual con sus datos para registrarla en Invoice Manager. Puede anotar la referencia que le asigne Invoice Manager.
+- Las compras históricas del Excel son referencias: no vuelven a sumar inventario.
+
+### Excel / OneDrive
+- La primera importación **no modifica el original**. Las fórmulas se leen como fórmulas y se distingue el resultado guardado en el archivo de los valores escritos a mano.
+- Los precios aprobados en la aplicación quedan pendientes de anotar en el Excel. *Conexiones → Descargar precios pendientes para el Excel* genera una lista con hoja y fila de origen. La aplicación no escribe en su Excel.
+- OneDrive: registre una aplicación en Microsoft Entra ID («Cuentas de cualquier directorio organizativo y cuentas personales de Microsoft»), con URL de redirección `APP_URL_PUBLICA/api/oauth/onedrive/callback` y permisos delegados **`Files.Read`, `User.Read`, `offline_access`** (solo lectura). La aplicación indica si la cuenta es personal o de empresa. Detecta cambios por la versión del archivo y crea una nueva vista previa de importación; nunca escribe, así que no hay ciclos de sincronización.
+
+### Google Drive (fotos)
+Proyecto en Google Cloud con la API de Drive habilitada y un cliente OAuth web. Redirección `APP_URL_PUBLICA/api/oauth/google_drive/callback`, permiso **`drive.readonly`**. Indique la carpeta de fotos en *Conexiones* e importe las imágenes desde *Fotos*.
+
+---
+
+## 8. Seguridad
+
+- Acceso exclusivo para `OWNER_EMAIL`: contraseña con scrypt, sesión en cookie `HttpOnly`, cinco intentos cada 15 minutos.
+- Cada operación se comprueba en el servidor: sesión obligatoria en toda la API y protección CSRF (cabecera propia y comprobación de origen en cada escritura).
+- Los documentos privados solo se abren con enlaces firmados que caducan a los 5 minutos, están ligados a la sesión y no se guardan en caché.
+- Los permisos de OAuth se guardan cifrados. Las claves solo están en el `.env` del servidor y los mensajes de error se limpian de secretos.
+- Registro de actividad (auditoría) en *Configuración*.
+
+---
+
+## 9. Pruebas
+
+`npm test` ejecuta 60 pruebas: prorrateo Medcrystal (RD$13 por unidad, total RD$12,000), repartos con centavos, impuestos incluidos, factura duplicada, reposición del mismo producto, selección del precio más reciente, fechas ausentes y compras empatadas, piezas compuestas, credenciales ausentes, fallos y reintentos de sincronización con WhatAlo (simulado), datos dudosos, acceso privado a documentos y datos, importación del Excel y servicio de la interfaz.

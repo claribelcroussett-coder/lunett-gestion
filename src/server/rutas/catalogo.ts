@@ -47,7 +47,12 @@ export function registrarRutasCatalogo(app: FastifyInstance, ctx: Contexto) {
       .header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(doc.nombre_original)}`)
       .header('Cache-Control', 'private, no-store')
       .header('X-Content-Type-Options', 'nosniff')
-      .header('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+      // Imágenes: aisladas con sandbox. PDF: el visor del navegador no funciona en un documento con sandbox;
+      // se limita a ser incrustado solo por esta aplicación.
+      .header(
+        'Content-Security-Policy',
+        doc.mime === 'application/pdf' ? "frame-ancestors 'self'" : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+      );
     return rep.send(fs.createReadStream(ctx.almacen.rutaAbsoluta(doc)));
   });
 

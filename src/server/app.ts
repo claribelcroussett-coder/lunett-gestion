@@ -77,10 +77,13 @@ export async function construirApp(o: OpcionesApp): Promise<{ app: FastifyInstan
   // Interfaz web compilada (npm run build). En desarrollo la sirve Vite.
   const dirWeb = o.dirWeb ?? path.resolve('dist/web');
   if (fs.existsSync(path.join(dirWeb, 'index.html'))) {
-    await app.register(fastifyStatic, { root: dirWeb, wildcard: false });
+    // wildcard: los archivos se buscan en disco en cada petición, así una nueva compilación se sirve sin reiniciar.
+    await app.register(fastifyStatic, { root: dirWeb, wildcard: true, index: false });
+    app.get('/', (_req, rep) => rep.header('Cache-Control', 'no-cache').sendFile('index.html'));
     app.setNotFoundHandler((req, rep) => {
-      if (req.url.startsWith('/api/') || req.url.startsWith('/publico/')) return rep.code(404).send({ error: 'No encontrado.' });
-      return rep.sendFile('index.html');
+      if (/^\/(api|publico|assets)\//.test(req.url)) return rep.code(404).send({ error: 'No encontrado.' });
+      // La página de la aplicación no se guarda en caché para que siempre apunte a los recursos vigentes.
+      return rep.header('Cache-Control', 'no-cache').sendFile('index.html');
     });
   }
   return { app, ctx };

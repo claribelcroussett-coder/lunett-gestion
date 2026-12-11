@@ -1,0 +1,694 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, enlaceDocumento, ErrorApi } from '../api';
+import { Cabecera, CampoPesos, Cargando, Chip, ESTADO_COMPRA, fecha, fechaHora, rd, useAccion, useAviso, useDatos } from '../util';
+
+interface Linea {
+  id_linea_compra?: number;
+  codigo_producto: string | null;
+  codigo_proveedor: string | null;
+  descripcion_original: string | null;
+  unidad_compra: string;
+  cantidad_comprada: number | null;
+  costo_unitario_origen: string | null;
+  importe_linea_origen: string | null;
+  descuento_pct: string | null;
+  envio_manual_cent: number | null;
+  costo_unitario_neto_cent?: number | null;
+  envio_unitario_cent?: number | null;
+  envio_linea_cent?: number | null;
+  empaque_unitario_cent?: number | null;
+  otros_costos_unitarios_cent?: number | null;
+  impuesto_unitario_cent?: number | null;
+  costo_unitario_total_cent?: number | null;
+  ajuste_redondeo_cent?: number | null;
+  precio_sugerido_cent?: number | null;
+  precio_venta_final_cent?: number | null;
+  precio_estado?: string;
+  precio_aprobado_en?: string | null;
+  campos_inciertos: string[];
+  calculo_traza?: string[];
+  origen_hoja?: string | null;
+  origen_fila?: number | null;
+}
+interface Aviso {
+  tipo: 'bloqueo' | 'alerta';
+  codigo: string;
+  mensaje: string;
+  linea?: number;
+}
+interface Detalle {
+  compra: Record<string, any>;
+  extraccion: any;
+  alertas_extraccion: string[];
+  lineas: Linea[];
+  calculo: { totales: Record<string, any>; avisos: Aviso[]; metodo_prorrateo: string; impuesto_tratamiento: string; regla_aplicada: Record<string, any> | null };
+  duplicados: { id_compra: number; proveedor: string; numero_factura: string; fecha_compra: string; estado_compra: string; motivo: string }[];
+  regla_proveedor: Record<string, any> | null;
+  lectura_automatica: boolean;
+  mensaje?: string;
+}
+
+const EDITABLE = new Set(['borrador', 'en_revision']);
+const decimal = (t: string): string | null => {
+  const s = t.replace(/RD\$|\$|\s|%/g, '').replace(/,(?=\d{3}(\D|$))/g, '').replace(',', '.');
+  return s === '' ? null : s;
+};
+const valido = (s: string | null) => s === null || /^-?\d+(\.\d+)?$/.test(s);
+
+/** Visor del documento original mediante enlace temporal firmado (sin URL permanente). */
+function Visor({ id }: { id: string }) {
+  const [obj, setObj] = useState<{ url: string; tipo: string } | null>(null);
+  const [zoom, setZoom] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let url = '';
+    (async () => {
+      try {
+        const enlace = await enlaceDocumento(id);
+        const r = await fetch(enlace, { credentials: 'same-origin' });
+        if (!r.ok) throw new Error();
+        const b = await r.blob();
+        url = URL.createObjectURL(b);
+        setObj({ url, tipo: b.type });
+      } catch {
+        setError('No se pudo abrir el documento.');
+      }
+    })();
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id]);
+  if (error) return <div className="aviso bloqueo">{error}</div>;
+  if (!obj) return <Cargando />;
+  return (
+    <div className="visor">
+      {obj.tipo === 'application/pdf' ? (
+        <iframe src={obj.url} title="Factura original" />
+      ) : (
+        <div className="visor-desplazable">
+          <img src={obj.url} alt="Factura original" className={zoom ? 'zoom' : ''} onClick={() => setZoom(!zoom)} />
+        </div>
+      )}
+      <div style={{ padding: '6px 10px', fontSize: '0.8rem' }}>
+        <a href={obj.url} target="_blank" rel="noreferrer">
+          Abrir en otra pestaña
+        </a>{' '}
+        · documento privado, enlace temporal
+      </div>
+    </div>
+  );
+}
+
+export default function CompraDetalle() {
+  const { id } = useParams();
+  const avisar = useAviso();
+  const { ocupado, ejecutar } = useAccion();
+  const { datos: d, setDatos, error } = useDatos(() => api<Detalle>('GET', `/api/compras/${id}`), [id]);
+  const [cab, setCab] = useState<Record<string, any>>({});
+  const [lineas, setLineas] = useState<Linea[]>([]);
+  const [precios, setPrecios] = useState<Record<number, number | null>>({});
+  const [sucio, setSucio] = useState(false);
+  const [bloqueos, setBloqueos] = useState<Aviso[] | null>(null);
+  const [aceptarDiferencia, setAceptarDiferencia] = useState(false);
+  const [dupConfirmar, setDupConfirmar] = useState<Detalle['duplicados'] | null>(null);
+  const [verTraza, setVerTraza] = useState(false);
+
+  useEffect(() => {
+    if (!d) return;
+    setCab({ ...d.compra });
+    setLineas(d.lineas.map((l) => ({ ...l })));
+    setPrecios(Object.fromEntries(d.lineas.map((l) => [l.id_linea_compra!, l.precio_venta_final_cent ?? null])));
+    setSucio(false);
+  }, [d]);
+
+  if (!d) return <Cargando error={error} />;
+  const c = d.compra;
+  const editable = EDITABLE.has(c.estado_compra);
+  const confirmada = c.estado_compra === 'confirmada' || c.estado_compra === 'referencia_historica';
+  const mon = (cab.moneda || 'DOP').toUpperCase();
+  const t = d.calculo.totales;
+
+  const cambiarCab = (k: string, v: unknown) => {
+    setCab((x) => ({ ...x, [k]: v }));
+    setSucio(true);
+  };
+  const cambiarLinea = (i: number, k: keyof Linea, v: unknown) => {
+    setLineas((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v, campos_inciertos: l.campos_inciertos.filter((x) => x !== campoIncierto(k)) } : l)));
+    setSucio(true);
+  };
+
+  async function guardar() {
+    const malos = lineas.flatMap((l, i) => (['costo_unitario_origen', 'importe_linea_origen', 'descuento_pct'] as const).filter((k) => !valido(l[k])).map((k) => `línea ${i + 1}: ${k}`));
+    if (malos.length || !valido(cab.tasa_cambio_dop ?? null) || !valido(cab.impuesto_pct ?? null)) {
+      avisar(`Revise los números (use punto decimal): ${malos.join(', ')}`, true);
+      return;
+    }
+    const campos = editable
+      ? ['numero_factura', 'fecha_compra', 'secuencia_compra', 'moneda', 'tasa_cambio_dop', 'subtotal_mercancia_cent', 'descuento_general_cent', 'envio_total_cent', 'otros_cargos_cent', 'impuestos_factura_cent', 'total_pagado_cent', 'metodo_prorrateo', 'impuesto_tratamiento', 'impuesto_pct', 'referencia_invoice_manager', 'notas', 'proveedor']
+      : ['numero_factura', 'fecha_compra', 'secuencia_compra', 'referencia_invoice_manager', 'notas'];
+    const cuerpo: Record<string, unknown> = {};
+    for (const k of campos) if (cab[k] !== c[k]) cuerpo[k] = cab[k] === '' ? null : cab[k];
+    for (const k of ['descuento_general_cent', 'envio_total_cent', 'otros_cargos_cent']) if (k in cuerpo && cuerpo[k] === null) cuerpo[k] = 0;
+    if ('moneda' in cuerpo) cuerpo.moneda = String(cuerpo.moneda ?? 'DOP').toUpperCase();
+    await ejecutar(async () => {
+      let r: Detalle | null = null;
+      if (Object.keys(cuerpo).length) r = await api<Detalle>('PATCH', `/api/compras/${id}`, cuerpo);
+      const cambiadas = JSON.stringify(lineas) !== JSON.stringify(d!.lineas);
+      if (cambiadas) {
+        r = await api<Detalle>('PUT', `/api/compras/${id}/lineas`, {
+          lineas: lineas.map((l) => ({
+            id_linea_compra: l.id_linea_compra,
+            codigo_producto: l.codigo_producto || null,
+            codigo_proveedor: l.codigo_proveedor || null,
+            descripcion_original: l.descripcion_original || null,
+            ...(editable
+              ? {
+                  unidad_compra: l.unidad_compra || 'unidad',
+                  cantidad_comprada: l.cantidad_comprada,
+                  costo_unitario_origen: l.costo_unitario_origen,
+                  importe_linea_origen: l.importe_linea_origen,
+                  descuento_pct: l.descuento_pct,
+                  envio_manual_cent: l.envio_manual_cent,
+                  campos_inciertos: l.campos_inciertos,
+                }
+              : {}),
+          })),
+        });
+      }
+      if (r) setDatos(r);
+      setBloqueos(null);
+    }, 'Cambios guardados y costos recalculados.').catch(() => {});
+  }
+
+  async function confirmar(aceptarDuplicado = false) {
+    if (sucio) {
+      avisar('Guarde los cambios antes de confirmar.', true);
+      return;
+    }
+    try {
+      const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/confirmar`, { aceptarDiferencia, aceptarDuplicado }), 'Compra confirmada.');
+      if (r) {
+        setDatos(r);
+        setBloqueos(null);
+        setDupConfirmar(null);
+      }
+    } catch (e) {
+      if (e instanceof ErrorApi && e.estado === 422) setBloqueos(e.detalle?.bloqueos ?? []);
+      if (e instanceof ErrorApi && e.estado === 409 && e.detalle?.duplicados) setDupConfirmar(e.detalle.duplicados);
+    }
+  }
+
+  async function guardarPrecios() {
+    const lista = d!.lineas
+      .filter((l) => (precios[l.id_linea_compra!] ?? null) !== (l.precio_venta_final_cent ?? null))
+      .map((l) => ({ id_linea_compra: l.id_linea_compra!, precio_venta_final_cent: precios[l.id_linea_compra!] ?? null }));
+    if (!lista.length) {
+      avisar('No hay precios nuevos que aprobar.');
+      return;
+    }
+    const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/precios`, { precios: lista }), `${lista.length} precio(s) actualizado(s). Quedan anotados para pasarlos al Excel.`).catch(() => undefined);
+    if (r) setDatos(r);
+  }
+
+  const avisosLinea = (i: number) => d.calculo.avisos.filter((a) => a.linea === i);
+  const avisosGenerales = d.calculo.avisos.filter((a) => a.linea === undefined);
+  const inc = (l: Linea, campo: string) => (l.campos_inciertos.includes(campo) ? 'incierto' : '');
+
+  return (
+    <>
+      <Cabecera ojo={`Compra #${c.id_compra} · ${c.origen === 'excel' ? 'importada del Excel' : c.origen === 'factura' ? 'factura cargada' : 'manual'}`} titulo={c.proveedor || 'Proveedor sin indicar'}>
+        <Chip mapa={ESTADO_COMPRA} valor={c.estado_compra} />
+        {(editable || c.estado_compra === 'confirmada') && (
+          <button className="primario" disabled={ocupado || !sucio} onClick={guardar}>
+            Guardar cambios
+          </button>
+        )}
+      </Cabecera>
+
+      {d.mensaje && <div className="aviso info">{d.mensaje}</div>}
+      {c.documento_original && !d.lectura_automatica && editable && (
+        <div className="aviso alerta">
+          <strong>Lectura automática pendiente de configuración.</strong> Escriba los datos mirando el documento.
+        </div>
+      )}
+      {d.alertas_extraccion.length > 0 && (
+        <div className="aviso alerta">
+          <strong>Observaciones de la lectura:</strong>
+          <ul>
+            {d.alertas_extraccion.map((a, i) => (
+              <li key={i}>{a}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {d.duplicados.length > 0 && (
+        <div className="aviso bloqueo">
+          <strong>Posible factura duplicada:</strong>
+          <ul>
+            {d.duplicados.map((x) => (
+              <li key={x.id_compra}>
+                <Link to={`/compras/${x.id_compra}`}>Compra #{x.id_compra}</Link> — {x.proveedor} {x.numero_factura ?? ''} {x.fecha_compra ?? ''} ({x.motivo})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className={c.documento_original ? 'dividir' : ''}>
+        {c.documento_original && (
+          <div className="pegajoso">
+            <Visor id={c.documento_original} />
+            {editable && d.lectura_automatica && (
+              <div className="acciones">
+                <button
+                  disabled={ocupado}
+                  onClick={async () => {
+                    if (!confirm('Leer de nuevo reemplaza los datos y líneas del borrador por los de la lectura. ¿Continuar?')) return;
+                    const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/extraer`)).catch(() => undefined);
+                    if (r) setDatos(r);
+                  }}
+                >
+                  Leer de nuevo el documento
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div>
+          <div className="tarjeta">
+            <h2>Datos de la factura</h2>
+            <div className="campos">
+              <label className="campo">
+                <span>Proveedor</span>
+                <input value={cab.proveedor ?? ''} disabled={!editable} onChange={(e) => cambiarCab('proveedor', e.target.value)} />
+              </label>
+              <label className="campo">
+                <span>N.º de factura</span>
+                <input className={cab.numero_factura ? '' : 'vacio-pendiente'} placeholder="Pendiente" value={cab.numero_factura ?? ''} onChange={(e) => cambiarCab('numero_factura', e.target.value)} disabled={!editable && !confirmada} />
+              </label>
+              <label className="campo">
+                <span>Fecha de compra</span>
+                <input type="date" className={cab.fecha_compra ? '' : 'vacio-pendiente'} value={cab.fecha_compra ?? ''} onChange={(e) => cambiarCab('fecha_compra', e.target.value || null)} disabled={!editable && !confirmada} />
+              </label>
+              <label className="campo">
+                <span title="Orden entre compras del mismo día">Secuencia</span>
+                <input inputMode="numeric" value={cab.secuencia_compra ?? ''} onChange={(e) => cambiarCab('secuencia_compra', e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null)} disabled={!editable && !confirmada} />
+              </label>
+              <label className="campo">
+                <span>Moneda</span>
+                <input maxLength={3} value={cab.moneda ?? 'DOP'} disabled={!editable} onChange={(e) => cambiarCab('moneda', e.target.value.toUpperCase())} />
+              </label>
+              {mon !== 'DOP' && (
+                <label className="campo">
+                  <span>Tasa a DOP</span>
+                  <input inputMode="decimal" value={cab.tasa_cambio_dop ?? ''} placeholder={d.regla_proveedor?.tasa_cambio_dop ? `Regla: ${d.regla_proveedor.tasa_cambio_dop}` : 'Obligatoria'} disabled={!editable} onChange={(e) => cambiarCab('tasa_cambio_dop', decimal(e.target.value))} />
+                </label>
+              )}
+              <label className="campo">
+                <span>Subtotal mercancía ({mon})</span>
+                <CampoPesos valor={cab.subtotal_mercancia_cent ?? null} disabled={!editable} onCambio={(v) => cambiarCab('subtotal_mercancia_cent', v)} />
+              </label>
+              <label className="campo">
+                <span>Descuento general ({mon})</span>
+                <CampoPesos valor={cab.descuento_general_cent ?? 0} disabled={!editable} onCambio={(v) => cambiarCab('descuento_general_cent', v ?? 0)} />
+              </label>
+              <label className="campo">
+                <span>Impuestos en factura ({mon})</span>
+                <CampoPesos valor={cab.impuestos_factura_cent ?? null} disabled={!editable} onCambio={(v) => cambiarCab('impuestos_factura_cent', v)} />
+              </label>
+              <label className="campo">
+                <span title="Todo lo pagado: mercancía, impuestos, envío y otros cargos">Total pagado, todo incluido ({mon})</span>
+                <CampoPesos valor={cab.total_pagado_cent ?? null} disabled={!editable} onCambio={(v) => cambiarCab('total_pagado_cent', v)} />
+              </label>
+              <label className="campo">
+                <span>Envío total (RD$)</span>
+                <CampoPesos valor={cab.envio_total_cent ?? 0} disabled={!editable} onCambio={(v) => cambiarCab('envio_total_cent', v ?? 0)} />
+              </label>
+              <label className="campo">
+                <span>Otros cargos (RD$)</span>
+                <CampoPesos valor={cab.otros_cargos_cent ?? 0} disabled={!editable} onCambio={(v) => cambiarCab('otros_cargos_cent', v ?? 0)} />
+              </label>
+              <label className="campo">
+                <span>Reparto del envío</span>
+                <select value={cab.metodo_prorrateo ?? 'cantidad'} disabled={!editable} onChange={(e) => cambiarCab('metodo_prorrateo', e.target.value)}>
+                  <option value="cantidad">Por cantidad</option>
+                  <option value="valor">Por valor neto</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </label>
+              <label className="campo">
+                <span>Impuestos (ITBIS)</span>
+                <select value={cab.impuesto_tratamiento ?? 'pendiente'} disabled={!editable} onChange={(e) => cambiarCab('impuesto_tratamiento', e.target.value)} className={cab.impuesto_tratamiento === 'pendiente' ? 'incierto' : ''}>
+                  <option value="pendiente">Por confirmar</option>
+                  <option value="incluido">Incluidos en los precios</option>
+                  <option value="no_aplica">No aplica</option>
+                  <option value="agregar">Sumar al costo</option>
+                </select>
+              </label>
+              {cab.impuesto_tratamiento === 'agregar' && (
+                <label className="campo">
+                  <span>% de impuesto</span>
+                  <input inputMode="decimal" value={cab.impuesto_pct ?? ''} disabled={!editable} onChange={(e) => cambiarCab('impuesto_pct', decimal(e.target.value))} />
+                </label>
+              )}
+              <label className="campo">
+                <span>Referencia en Invoice Manager</span>
+                <input value={cab.referencia_invoice_manager ?? ''} placeholder="Pendiente" onChange={(e) => cambiarCab('referencia_invoice_manager', e.target.value)} disabled={c.estado_compra === 'anulada'} />
+              </label>
+              <label className="campo ancho">
+                <span>Notas</span>
+                <textarea value={cab.notas ?? ''} onChange={(e) => cambiarCab('notas', e.target.value)} disabled={c.estado_compra === 'anulada'} />
+              </label>
+            </div>
+            {d.regla_proveedor && (
+              <p className="tenue" style={{ marginTop: 10 }}>
+                <small>
+                  Se aplican las reglas del proveedor configuradas en <Link to="/configuracion">Configuración</Link>
+                  {d.regla_proveedor.multiplicador ? ` (precio sugerido: costo × ${d.regla_proveedor.multiplicador})` : ' (sin regla de precio: no se sugiere precio)'}.
+                </small>
+              </p>
+            )}
+          </div>
+
+          <div className="tarjeta">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0 }}>Productos de la factura</h2>
+              <label className="check">
+                <input type="checkbox" checked={verTraza} onChange={(e) => setVerTraza(e.target.checked)} /> Ver cálculo paso a paso
+              </label>
+            </div>
+            <p className="tenue">
+              <small>
+                Importes <strong>unitarios</strong> en {mon}, tal como en la factura. La cantidad respeta la unidad de compra (un par cuenta como 1). Celdas en ámbar: dato dudoso de la lectura.
+              </small>
+            </p>
+            <div className="tabla-contenedor">
+              <table className="editable">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Código Lunett</th>
+                    <th>Cód. proveedor</th>
+                    <th style={{ minWidth: 180 }}>Descripción</th>
+                    <th>Unidad</th>
+                    <th className="num">Cant.</th>
+                    <th className="num">Costo unit.</th>
+                    <th className="num">Importe línea</th>
+                    <th className="num">Desc. %</th>
+                    {cab.metodo_prorrateo === 'manual' && <th className="num">Envío línea RD$</th>}
+                    <th className="num">Neto unit.</th>
+                    <th className="num">Envío unit.</th>
+                    <th className="num">Costo total unit.</th>
+                    <th className="num">Sugerido</th>
+                    <th className="num">Precio final aprobado</th>
+                    {editable && <th></th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {lineas.map((l, i) => {
+                    const av = avisosLinea(i);
+                    const p = l.id_linea_compra ? precios[l.id_linea_compra] : null;
+                    return (
+                      <tr key={l.id_linea_compra ?? `n${i}`}>
+                        <td className="tenue">
+                          {i + 1}
+                          {av.length > 0 && <span title={av.map((a) => a.mensaje).join('\n')}> {av.some((a) => a.tipo === 'bloqueo') ? '⛔' : '⚠'}</span>}
+                          {editable && l.campos_inciertos.length > 0 && (
+                            <button
+                              className="mini"
+                              title={`Dudoso: ${l.campos_inciertos.join(', ')}. Marcar como revisado tras comprobarlo en el documento.`}
+                              onClick={() => {
+                                setLineas((ls) => ls.map((x, j) => (j === i ? { ...x, campos_inciertos: [] } : x)));
+                                setSucio(true);
+                              }}
+                            >
+                              Revisado
+                            </button>
+                          )}
+                        </td>
+                        <td>
+                          <input value={l.codigo_producto ?? ''} placeholder="Pendiente" className={l.codigo_producto ? '' : 'vacio-pendiente'} onChange={(e) => cambiarLinea(i, 'codigo_producto', e.target.value.toUpperCase())} disabled={c.estado_compra === 'anulada'} style={{ minWidth: 90 }} />
+                        </td>
+                        <td>
+                          <input value={l.codigo_proveedor ?? ''} className={inc(l, 'codigo_proveedor')} onChange={(e) => cambiarLinea(i, 'codigo_proveedor', e.target.value)} disabled={c.estado_compra === 'anulada'} style={{ minWidth: 80 }} />
+                        </td>
+                        <td>
+                          <input value={l.descripcion_original ?? ''} className={inc(l, 'descripcion_original')} onChange={(e) => cambiarLinea(i, 'descripcion_original', e.target.value)} disabled={c.estado_compra === 'anulada'} />
+                        </td>
+                        <td>
+                          <input value={l.unidad_compra} disabled={!editable} onChange={(e) => cambiarLinea(i, 'unidad_compra', e.target.value)} style={{ width: 70 }} />
+                        </td>
+                        <td>
+                          <input inputMode="numeric" className={`num ${inc(l, 'cantidad_comprada')}`} disabled={!editable} value={l.cantidad_comprada ?? ''} onChange={(e) => cambiarLinea(i, 'cantidad_comprada', e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null)} style={{ width: 60 }} />
+                        </td>
+                        <td>
+                          <input inputMode="decimal" className={`num ${inc(l, 'costo_unitario_origen')}`} disabled={!editable} value={l.costo_unitario_origen ?? ''} onChange={(e) => cambiarLinea(i, 'costo_unitario_origen', decimal(e.target.value))} style={{ width: 90 }} />
+                        </td>
+                        <td>
+                          <input inputMode="decimal" className={`num ${inc(l, 'importe_linea_origen')}`} disabled={!editable} value={l.importe_linea_origen ?? ''} onChange={(e) => cambiarLinea(i, 'importe_linea_origen', decimal(e.target.value))} style={{ width: 90 }} />
+                        </td>
+                        <td>
+                          <input inputMode="decimal" className={`num ${inc(l, 'descuento_pct')}`} disabled={!editable} value={l.descuento_pct ?? ''} placeholder={d.regla_proveedor?.descuento_pct ?? ''} onChange={(e) => cambiarLinea(i, 'descuento_pct', decimal(e.target.value))} style={{ width: 60 }} />
+                        </td>
+                        {cab.metodo_prorrateo === 'manual' && (
+                          <td>
+                            <CampoPesos valor={l.envio_manual_cent} disabled={!editable} onCambio={(v) => cambiarLinea(i, 'envio_manual_cent', v)} className="num" />
+                          </td>
+                        )}
+                        <td className="num calc">{rd(l.costo_unitario_neto_cent)}</td>
+                        <td className="num calc">{rd(l.envio_unitario_cent)}</td>
+                        <td className="num calc">
+                          <strong>{rd(l.costo_unitario_total_cent)}</strong>
+                        </td>
+                        <td className="num calc">
+                          {l.precio_sugerido_cent != null ? (
+                            <button className="enlace" title="Copiar el sugerido como precio final (debe aprobarlo con el botón)" disabled={!l.id_linea_compra || c.estado_compra === 'anulada'} onClick={() => setPrecios((x) => ({ ...x, [l.id_linea_compra!]: l.precio_sugerido_cent! }))}>
+                              {rd(l.precio_sugerido_cent)}
+                            </button>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td>
+                          {l.id_linea_compra ? (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                              <CampoPesos valor={p ?? null} placeholder="Pendiente" disabled={c.estado_compra === 'anulada'} onCambio={(v) => setPrecios((x) => ({ ...x, [l.id_linea_compra!]: v }))} className="num" />
+                              {l.precio_estado === 'aprobado' && p === l.precio_venta_final_cent && <span title={`Aprobado ${fechaHora(l.precio_aprobado_en)}`}>✓</span>}
+                            </div>
+                          ) : (
+                            <span className="tenue">Guarde primero</span>
+                          )}
+                        </td>
+                        {editable && (
+                          <td>
+                            <button
+                              className="mini peligro"
+                              title="Quitar línea"
+                              onClick={() => {
+                                setLineas((ls) => ls.filter((_, j) => j !== i));
+                                setSucio(true);
+                              }}
+                            >
+                              ✕
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                  {verTraza &&
+                    lineas.map(
+                      (l, i) =>
+                        l.calculo_traza &&
+                        l.calculo_traza.length > 0 && (
+                          <tr key={`t${i}`}>
+                            <td colSpan={16}>
+                              <strong>
+                                Línea {i + 1} {l.codigo_proveedor ?? ''}
+                              </strong>
+                              <ul className="traza">
+                                {l.calculo_traza.map((x, k) => (
+                                  <li key={k}>{x}</li>
+                                ))}
+                              </ul>
+                            </td>
+                          </tr>
+                        ),
+                    )}
+                </tbody>
+              </table>
+            </div>
+            <div className="acciones">
+              {editable && (
+                <button
+                  onClick={() => {
+                    setLineas((ls) => [...ls, { codigo_producto: null, codigo_proveedor: null, descripcion_original: null, unidad_compra: 'unidad', cantidad_comprada: null, costo_unitario_origen: null, importe_linea_origen: null, descuento_pct: null, envio_manual_cent: null, campos_inciertos: [] }]);
+                    setSucio(true);
+                  }}
+                >
+                  + Añadir línea
+                </button>
+              )}
+              {(editable || c.estado_compra === 'confirmada') && (
+                <button className="primario" disabled={ocupado || !sucio} onClick={guardar}>
+                  Guardar y recalcular
+                </button>
+              )}
+              {c.estado_compra !== 'anulada' && (
+                <button className="oro" disabled={ocupado || sucio} onClick={guardarPrecios} title={sucio ? 'Guarde primero los cambios' : ''}>
+                  Aprobar precios finales
+                </button>
+              )}
+            </div>
+            <p className="tenue">
+              <small>El precio sugerido nunca sustituye al final por sí solo: haga clic en él para copiarlo y apruébelo. Cambiar un precio no vuelve a registrar la compra ni toca el inventario.</small>
+            </p>
+          </div>
+
+          <div className="tarjeta">
+            <h2>Cuadre y totales</h2>
+            <div className="tabla-contenedor" style={{ marginBottom: 12 }}>
+              <table>
+                <tbody>
+                  <tr>
+                    <td>Unidades de compra</td>
+                    <td className="num">{t.unidades}</td>
+                  </tr>
+                  <tr>
+                    <td>Mercancía neta {mon !== 'DOP' ? `(${t.mercancia_neta_origen} ${mon})` : ''}</td>
+                    <td className="num">{rd(t.mercancia_neta_dop_cent)}</td>
+                  </tr>
+                  {t.descuento_general_dop_cent > 0 && (
+                    <tr>
+                      <td>Descuento general</td>
+                      <td className="num">-{rd(t.descuento_general_dop_cent)}</td>
+                    </tr>
+                  )}
+                  <tr>
+                    <td>Envío repartido ({d.calculo.metodo_prorrateo === 'cantidad' ? 'por cantidad' : d.calculo.metodo_prorrateo === 'valor' ? 'por valor neto' : 'manual'})</td>
+                    <td className="num">{rd(t.envio_repartido_cent)}</td>
+                  </tr>
+                  {t.otros_repartidos_cent > 0 && (
+                    <tr>
+                      <td>Otros cargos repartidos</td>
+                      <td className="num">{rd(t.otros_repartidos_cent)}</td>
+                    </tr>
+                  )}
+                  {t.impuestos_agregados_cent > 0 && (
+                    <tr>
+                      <td>Impuestos sumados al costo</td>
+                      <td className="num">{rd(t.impuestos_agregados_cent)}</td>
+                    </tr>
+                  )}
+                  <tr>
+                    <td>
+                      <strong>Costo total calculado</strong>
+                    </td>
+                    <td className="num">
+                      <strong>{rd(t.total_calculado_dop_cent)}</strong>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Total pagado (con envío y cargos)</td>
+                    <td className="num">{rd(t.total_pagado_dop_cent)}</td>
+                  </tr>
+                  {t.diferencia_total_cent != null && (
+                    <tr>
+                      <td>Diferencia</td>
+                      <td className="num" style={{ color: t.diferencia_total_cent === 0 ? 'var(--verde)' : 'var(--rojo)' }}>
+                        {rd(t.diferencia_total_cent)}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {avisosGenerales.length === 0 && d.calculo.avisos.length === 0 && <div className="aviso ok">Todo cuadra: no hay avisos.</div>}
+            {d.calculo.avisos.map((a, i) => (
+              <div key={i} className={`aviso ${a.tipo}`}>
+                {a.linea !== undefined && <strong>Línea {a.linea + 1}: </strong>}
+                {a.mensaje}
+              </div>
+            ))}
+          </div>
+
+          {editable && (
+            <div className="tarjeta">
+              <h2>Confirmar la compra</h2>
+              <p className="tenue">Al confirmar se congelan los costos, se crean las fichas de los códigos Lunett nuevos y se deja preparado el registro en Invoice Manager (paso manual). Confirmar dos veces no duplica nada.</p>
+              {d.calculo.avisos.some((a) => a.codigo === 'total_no_cuadra') && (
+                <label className="check">
+                  <input type="checkbox" checked={aceptarDiferencia} onChange={(e) => setAceptarDiferencia(e.target.checked)} /> He revisado la diferencia con el total y la acepto
+                </label>
+              )}
+              {bloqueos && (
+                <div className="aviso bloqueo">
+                  <strong>Resuelva antes de confirmar:</strong>
+                  <ul>
+                    {bloqueos.map((b, i) => (
+                      <li key={i}>
+                        {b.linea !== undefined ? `Línea ${b.linea + 1}: ` : ''}
+                        {b.mensaje}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {dupConfirmar && (
+                <div className="aviso bloqueo">
+                  <strong>Esta factura parece duplicada</strong> ({dupConfirmar.map((x) => `compra #${x.id_compra}`).join(', ')}). Confírmela solo si está segura de que es otra compra.
+                  <div className="acciones">
+                    <button className="peligro" onClick={() => confirmar(true)}>
+                      Sí, es otra compra: confirmar
+                    </button>
+                    <button onClick={() => setDupConfirmar(null)}>Cancelar</button>
+                  </div>
+                </div>
+              )}
+              <div className="acciones">
+                <button className="primario" disabled={ocupado} onClick={() => confirmar(false)}>
+                  Confirmar compra
+                </button>
+                <button
+                  className="peligro"
+                  disabled={ocupado}
+                  onClick={async () => {
+                    const motivo = prompt('Motivo de la anulación:');
+                    if (!motivo || motivo.trim().length < 3) return;
+                    const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/anular`, { motivo }), 'Compra anulada.').catch(() => undefined);
+                    if (r) setDatos(r);
+                  }}
+                >
+                  Anular
+                </button>
+              </div>
+            </div>
+          )}
+          {c.estado_compra === 'confirmada' && (
+            <div className="tarjeta">
+              <p>
+                Confirmada el {fechaHora(c.confirmada_en)}. Los costos quedaron congelados; puede seguir corrigiendo códigos, número y fecha de factura, y aprobar precios.
+              </p>
+              <p className="tenue">
+                El registro en Invoice Manager aparece en <Link to="/conexiones">Conexiones</Link> como paso manual.
+              </p>
+            </div>
+          )}
+          {c.origen === 'excel' && (
+            <p className="tenue">
+              <small>
+                Compra histórica importada del Excel ({lineas[0]?.origen_hoja ? `hoja ${lineas[0].origen_hoja}` : ''}). No suma inventario. Creada el {fecha(c.creado_en)}.
+              </small>
+            </p>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function campoIncierto(k: keyof Linea): string {
+  return String(k);
+}

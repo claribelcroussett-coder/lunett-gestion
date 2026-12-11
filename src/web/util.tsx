@@ -1,0 +1,158 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
+import { ErrorApi } from './api';
+
+// ----- Formato -----
+export function rd(cent: number | null | undefined): string {
+  if (cent === null || cent === undefined) return '—';
+  const neg = cent < 0;
+  const a = Math.abs(Math.round(cent));
+  return `${neg ? '-' : ''}RD$${Math.floor(a / 100).toLocaleString('en-US')}.${String(a % 100).padStart(2, '0')}`;
+}
+/** Texto en pesos ("1,250.50") -> centavos enteros, sin coma flotante. null si vacío; NaN si ilegible. */
+export function aCent(t: string): number | null {
+  const s = t.replace(/RD\$|\$|\s/g, '').replace(/,(?=\d{3}(\D|$))/g, '');
+  if (s === '') return null;
+  const m = /^(-)?(\d+)(?:\.(\d{1,2}))?$/.exec(s);
+  if (!m) return NaN;
+  return (m[1] ? -1 : 1) * (Number(m[2]) * 100 + Number((m[3] ?? '0').padEnd(2, '0')));
+}
+export const pesos = (cent: number | null | undefined) => (cent === null || cent === undefined ? '' : (cent / 100).toFixed(2));
+export const fecha = (f: string | null | undefined) => (f ? new Date(f.length === 10 ? f + 'T12:00:00' : f).toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+export const fechaHora = (f: string | null | undefined) => (f ? new Date(f).toLocaleString('es-DO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+
+export const ESTADO_COMPRA: Record<string, [string, string]> = {
+  borrador: ['Borrador', 'ambar'],
+  en_revision: ['En revisión', 'ambar'],
+  confirmada: ['Confirmada', 'verde'],
+  referencia_historica: ['Histórica (Excel)', 'azul'],
+  anulada: ['Anulada', 'rojo'],
+};
+export const ESTADO_OP: Record<string, [string, string]> = {
+  requiere_aprobacion: ['Requiere aprobación', 'oro'],
+  pendiente: ['Aprobada, en cola', 'azul'],
+  en_curso: ['En curso', 'azul'],
+  exitosa: ['Exitosa', 'verde'],
+  fallida: ['Fallida', 'rojo'],
+  incierta: ['Incierta: se verificará', 'ambar'],
+  conflicto: ['Conflicto', 'rojo'],
+  pendiente_manual: ['Paso manual pendiente', 'ambar'],
+  cancelada: ['Cancelada', ''],
+};
+export const ESTADO_CONEXION: Record<string, [string, string]> = {
+  no_configurado: ['No configurado', ''],
+  conectado: ['Conectado', 'verde'],
+  error: ['Error', 'rojo'],
+  requiere_autorizacion: ['Requiere autorización', 'ambar'],
+};
+
+export function Chip({ mapa, valor }: { mapa: Record<string, [string, string]>; valor: string }) {
+  const [t, c] = mapa[valor] ?? [valor, ''];
+  return <span className={`chip ${c}`}>{t}</span>;
+}
+
+// ----- Avisos (toast) -----
+const Ctx = createContext<(m: string, error?: boolean) => void>(() => {});
+export function ProveedorAvisos({ children }: { children: ReactNode }) {
+  const [m, setM] = useState<{ t: string; e: boolean } | null>(null);
+  const tm = useRef<number>(0);
+  const avisar = useCallback((t: string, e = false) => {
+    setM({ t, e });
+    window.clearTimeout(tm.current);
+    tm.current = window.setTimeout(() => setM(null), e ? 7000 : 3500);
+  }, []);
+  return (
+    <Ctx.Provider value={avisar}>
+      {children}
+      {m && (
+        <div className={`toast ${m.e ? 'error' : ''}`} role="status" onClick={() => setM(null)}>
+          {m.t}
+        </div>
+      )}
+    </Ctx.Provider>
+  );
+}
+export const useAviso = () => useContext(Ctx);
+
+/** Ejecuta una acción mostrando el error de forma legible. */
+export function useAccion() {
+  const avisar = useAviso();
+  const [ocupado, setOcupado] = useState(false);
+  const ejecutar = useCallback(
+    async <T,>(fn: () => Promise<T>, exito?: string): Promise<T | undefined> => {
+      setOcupado(true);
+      try {
+        const r = await fn();
+        if (exito) avisar(exito);
+        return r;
+      } catch (e) {
+        avisar(e instanceof ErrorApi ? e.message : 'No se pudo completar la acción.', true);
+        if (e instanceof ErrorApi) throw e;
+        return undefined;
+      } finally {
+        setOcupado(false);
+      }
+    },
+    [avisar],
+  );
+  return { ocupado, ejecutar };
+}
+
+/** Carga datos de la API con recarga manual. */
+export function useDatos<T>(cargar: () => Promise<T>, deps: unknown[] = []) {
+  const [datos, setDatos] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [cargando, setCargando] = useState(true);
+  const recargar = useCallback(async () => {
+    setCargando(true);
+    try {
+      setDatos(await cargar());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error al cargar.');
+    } finally {
+      setCargando(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  useEffect(() => {
+    recargar();
+  }, [recargar]);
+  return { datos, setDatos, error, cargando, recargar };
+}
+
+export function Cabecera({ ojo, titulo, children }: { ojo?: string; titulo: string; children?: ReactNode }) {
+  return (
+    <div className="cabecera">
+      <div>
+        {ojo && <div className="ojo">{ojo}</div>}
+        <h1>{titulo}</h1>
+      </div>
+      {children && <div className="acciones" style={{ marginTop: 0 }}>{children}</div>}
+    </div>
+  );
+}
+
+export function Cargando({ error }: { error?: string | null }) {
+  return error ? <div className="aviso bloqueo">{error}</div> : <div className="cargando">Cargando…</div>;
+}
+
+/** Campo monetario en pesos que guarda centavos. */
+export function CampoPesos({ valor, onCambio, className, placeholder, disabled }: { valor: number | null; onCambio: (c: number | null) => void; className?: string; placeholder?: string; disabled?: boolean }) {
+  const [t, setT] = useState(pesos(valor));
+  useEffect(() => setT(pesos(valor)), [valor]);
+  const c = aCent(t);
+  return (
+    <input
+      inputMode="decimal"
+      className={`${className ?? ''} ${Number.isNaN(c) ? 'incierto' : ''}`}
+      value={t}
+      placeholder={placeholder ?? '0.00'}
+      disabled={disabled}
+      onChange={(e) => setT(e.target.value)}
+      onBlur={() => {
+        const v = aCent(t);
+        if (!Number.isNaN(v)) onCambio(v);
+      }}
+    />
+  );
+}

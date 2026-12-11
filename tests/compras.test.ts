@@ -43,6 +43,21 @@ describe('Flujo de compra Medcrystal por la API', () => {
     // La cantidad dudosa (PBR5-2) queda marcada
     expect(detalle.lineas.find((l: { codigo_proveedor: string }) => l.codigo_proveedor === 'PBR5-2').campos_inciertos).toContain('cantidad_comprada');
 
+    // Confirmar exige revisar el dato dudoso antes
+    const c0 = await e.pedir('POST', `/api/compras/${id}/confirmar`, {});
+    expect(c0.status).toBe(422);
+    expect(c0.json.detalle.bloqueos.map((b: { codigo: string }) => b.codigo)).toEqual(['dato_incierto']);
+    const revisadas = detalle.lineas.map((l: Record<string, unknown>) => ({
+      id_linea_compra: l.id_linea_compra,
+      codigo_proveedor: l.codigo_proveedor,
+      descripcion_original: l.descripcion_original,
+      cantidad_comprada: l.cantidad_comprada,
+      costo_unitario_origen: l.costo_unitario_origen,
+      importe_linea_origen: l.importe_linea_origen,
+      campos_inciertos: [],
+    }));
+    expect((await e.pedir('PUT', `/api/compras/${id}/lineas`, { lineas: revisadas })).status).toBe(200);
+
     const c1 = await e.pedir('POST', `/api/compras/${id}/confirmar`, {});
     expect(c1.status).toBe(200);
     expect(c1.json.compra.estado_compra).toBe('confirmada');

@@ -73,6 +73,14 @@ export interface Linea {
 }
 
 const EDITABLE = new Set(['borrador', 'en_revision']);
+const NOMBRE_CAMPO: Record<string, string> = {
+  cantidad_comprada: 'cantidad',
+  costo_unitario_origen: 'costo unitario',
+  importe_linea_origen: 'importe de la línea',
+  descuento_pct: 'descuento',
+  codigo_proveedor: 'código del proveedor',
+  descripcion_original: 'descripción',
+};
 
 export function obtenerCompra(db: DB, id: number): Compra {
   const c = db.prepare('SELECT * FROM compras WHERE id_compra = ?').get(id) as Compra | undefined;
@@ -345,6 +353,11 @@ export function confirmarCompra(db: DB, id: number, opciones: { aceptarDiferenci
   if (!EDITABLE.has(c.estado_compra)) throw new ErrorUsuario(`No se puede confirmar una compra en estado ${c.estado_compra}.`, 409);
   const res = recalcular(db, id);
   const bloqueos = res.avisos.filter((a) => a.tipo === 'bloqueo' && !(a.codigo === 'total_no_cuadra' && opciones.aceptarDiferencia));
+  // Confirmar exige revisión: un dato marcado como dudoso (lectura automática o transcripción) debe corregirse o darse por revisado.
+  lineasDe(db, id).forEach((l, i) => {
+    const dudosos = l.campos_inciertos ? (JSON.parse(l.campos_inciertos) as string[]) : [];
+    if (dudosos.length) bloqueos.push({ tipo: 'bloqueo', codigo: 'dato_incierto', linea: i, mensaje: `Dato dudoso sin revisar (${dudosos.map((d) => NOMBRE_CAMPO[d] ?? d).join(', ')}): compruébelo en el documento, corríjalo o márquelo como revisado.` });
+  });
   if (bloqueos.length) throw new ErrorUsuario('La compra tiene puntos por resolver antes de confirmarla.', 422, { bloqueos });
   const dups = buscarDuplicados(db, c);
   if (dups.length && !opciones.aceptarDuplicado) throw new ErrorUsuario('Posible factura duplicada.', 409, { duplicados: dups });
