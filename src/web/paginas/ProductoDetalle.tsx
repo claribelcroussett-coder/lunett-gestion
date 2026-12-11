@@ -197,7 +197,7 @@ export default function ProductoDetalle() {
                   <th>Proveedor</th>
                   <th>Factura</th>
                   <th className="num">Cantidad</th>
-                  <th className="num">Costo total unit.</th>
+                  <th className="num" title="Costo neto + envío. No incluye empaque">Costo unit. (sin empaque)</th>
                   <th className="num">Precio final</th>
                   <th>Origen</th>
                 </tr>

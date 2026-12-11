@@ -168,7 +168,7 @@ export function SelectorCodigo({
         <div className="hoja-cuerpo">
           <div className="resumen-linea">
             <div>
-              <span>Costo total unit.</span>
+              <span>Costo unit. (sin empaque)</span>
               <strong>{rd(linea.costo_total_cent)}</strong>
               {linea.costo_neto_cent != null && <small>neto {rd(linea.costo_neto_cent)}</small>}
             </div>

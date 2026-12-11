@@ -439,7 +439,7 @@ export function confirmarCompra(db: DB, id: number, opciones: { aceptarDiferenci
 export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: number; precio_venta_final_cent: number | null }[], usuarioId: number | null) {
   const c = obtenerCompra(db, id);
   if (c.estado_compra === 'anulada') throw new ErrorUsuario('La compra está anulada.', 409);
-  const cambios: { codigo: string | null; antes: number | null; despues: number | null }[] = [];
+  const cambios: { codigo: string | null; antes: number | null; despues: number | null; costo?: number | null; empaque?: number | null; sugerido?: number | null }[] = [];
   db.transaction(() => {
     for (const p of precios) {
       const l = db.prepare('SELECT * FROM lineas_compra WHERE id_linea_compra = ? AND id_compra = ?').get(p.id_linea_compra, id) as Linea | undefined;
@@ -454,7 +454,7 @@ export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: n
         p.precio_venta_final_cent === null ? null : ahora(),
         p.id_linea_compra,
       );
-      cambios.push({ codigo: l.codigo_producto, antes: l.precio_venta_final_cent, despues: p.precio_venta_final_cent });
+      cambios.push({ codigo: l.codigo_producto, antes: l.precio_venta_final_cent, despues: p.precio_venta_final_cent, costo: l.costo_unitario_total_cent, empaque: l.empaque_unitario_cent, sugerido: l.precio_sugerido_cent });
     }
     // El Excel es la fuente oficial del precio: cada precio aprobado aquí queda pendiente de pasar al Excel.
     for (const ch of cambios.filter((x) => x.despues !== null)) {
@@ -465,7 +465,7 @@ export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: n
         entidad: 'compra',
         entidad_id: String(id),
         estado: 'pendiente_manual',
-        vista_previa: { codigo: ch.codigo, precio_anterior_cent: ch.antes, precio_nuevo_cent: ch.despues, proveedor: c.proveedor, factura: c.numero_factura, fecha: c.fecha_compra },
+        vista_previa: { codigo: ch.codigo, precio_anterior_cent: ch.antes, precio_nuevo_cent: ch.despues, proveedor: c.proveedor, factura: c.numero_factura, fecha: c.fecha_compra, costo_unitario_cent: ch.costo ?? null, empaque_cent: ch.empaque ?? null, precio_sugerido_cent: ch.sugerido ?? null },
       });
     }
   })();

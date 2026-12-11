@@ -223,3 +223,4 @@ details summary { cursor: pointer; color: var(--oro-2); font-size: 0.85rem; }
 .desglose-precios dt { color: var(--gris); white-space: nowrap; }
 .desglose-precios dd { margin: 0; text-align: right; }
 .desglose-precios .total { font-weight: 700; color: var(--negro); border-top: 1px solid var(--linea); padding-top: 4px; }
+.aviso-tarjeta { border-left: 4px solid var(--oro); }

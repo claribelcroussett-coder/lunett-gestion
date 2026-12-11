@@ -133,7 +133,7 @@ function ReglaProveedor({ p, alGuardar }: { p: Proveedor; alGuardar: () => void 
               <select value={r.base_precio ?? ''} onChange={(e) => set('base_precio', e.target.value)}>
                 <option value="costo_factura">Costo de factura (antes de descuento)</option>
                 <option value="costo_neto">Costo neto (con descuento)</option>
-                <option value="costo_total">Costo total (con envío y empaque)</option>
+                <option value="costo_total">Costo total (con envío, sin empaque)</option>
               </select>
             </label>
             <label className="campo">

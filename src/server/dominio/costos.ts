@@ -6,7 +6,8 @@ import { precioSugeridoExcel, ModeloPrecio, BasePrecio, ItbisVenta } from './pre
  *
  * Separación de conceptos (nunca se mezclan):
  *   costo de compra (neto)   -> lo pagado al proveedor por unidad, ya con descuento, en DOP
- *   costo total unitario     -> neto + envío + empaque + otros + impuesto NO incluido
+ *   costo total unitario     -> neto + envío + otros + impuesto NO incluido (el empaque NO es costo del producto)
+ *   empaque por unidad       -> referencia para el precio de venta: no aumenta el costo, el total ni el cuadre
  *   gastos de venta          -> comisión de tarjeta: solo afecta al precio sugerido
  *   precio sugerido          -> resultado de la regla del proveedor (si existe)
  *   precio final aprobado    -> lo decide la propietaria; el sugerido nunca lo sustituye
@@ -371,7 +372,7 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     if (otrosLinea || otrosUnitRegla) r.traza.push(`Otros costos: ${formatoRD(otrosUnitRep)} repartidos + ${formatoRD(otrosUnitRegla)} de la regla del proveedor`);
 
     r.empaque_unitario_cent = empaqueUnit;
-    if (empaqueUnit) r.traza.push(`Empaque${porFactura && cab.empaque_unitario_cent != null ? ' (de esta factura)' : ' (regla del proveedor)'}: ${formatoRD(empaqueUnit)} por unidad`);
+    if (empaqueUnit) r.traza.push(`Empaque${porFactura && cab.empaque_unitario_cent != null ? ' (de esta factura)' : ' (regla del proveedor)'}: ${formatoRD(empaqueUnit)} por unidad, solo para el precio de venta (no es costo del producto)`);
 
     // Impuesto: solo se agrega si se indica expresamente
     let impUnit = 0;
@@ -387,9 +388,10 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     impuestosAgregados += impUnit * cant;
 
     r.ajuste_redondeo_cent = ajusteEnv + ajusteOtros;
-    const total = netoUnitCent + envUnit + r.otros_costos_unitarios_cent + empaqueUnit + impUnit;
+    // El empaque no forma parte del costo del producto: solo se suma al precio sugerido.
+    const total = netoUnitCent + envUnit + r.otros_costos_unitarios_cent + impUnit;
     r.costo_unitario_total_cent = total;
-    r.traza.push(`Costo total unitario = ${formatoRD(total)}`);
+    r.traza.push(`Costo unitario del producto = ${formatoRD(total)} (sin empaque)`);
 
     // Precio sugerido. Nunca sustituye al precio aprobado ni se redondea solo.
     if (porFactura) {

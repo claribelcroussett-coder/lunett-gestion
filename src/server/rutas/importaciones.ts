@@ -199,13 +199,14 @@ export function registrarRutasImportacion(app: FastifyInstance, ctx: Contexto) {
     const ExcelJS = (await import('exceljs')).default;
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Precios aprobados');
-    ws.addRow(['Código Lunett', 'Proveedor', 'Factura', 'Fecha compra', 'Precio anterior', 'Precio final aprobado', 'Hoja / fila de origen']);
+    ws.addRow(['Código Lunett', 'Proveedor', 'Factura', 'Fecha compra', 'Costo unitario (sin empaque)', 'Empaque por unidad (referencia de precio)', 'Precio sugerido', 'Precio anterior', 'Precio final aprobado', 'Hoja / fila de origen']);
     for (const o of ops) {
       const v = JSON.parse(o.vista_previa_json);
       const linea = ctx.db
         .prepare(`SELECT l.origen_hoja, l.origen_fila FROM lineas_compra l WHERE l.codigo_producto = ? AND l.origen_hoja IS NOT NULL ORDER BY l.id_linea_compra DESC LIMIT 1`)
         .get(v.codigo) as { origen_hoja: string; origen_fila: number } | undefined;
-      ws.addRow([v.codigo, v.proveedor, v.factura, v.fecha, v.precio_anterior_cent != null ? v.precio_anterior_cent / 100 : null, v.precio_nuevo_cent / 100, linea ? `${linea.origen_hoja} / ${linea.origen_fila}` : 'compra nueva']);
+      const pesos = (x: number | null | undefined) => (x != null ? x / 100 : null);
+      ws.addRow([v.codigo, v.proveedor, v.factura, v.fecha, pesos(v.costo_unitario_cent), pesos(v.empaque_cent), pesos(v.precio_sugerido_cent), v.precio_anterior_cent != null ? v.precio_anterior_cent / 100 : null, v.precio_nuevo_cent / 100, linea ? `${linea.origen_hoja} / ${linea.origen_fila}` : 'compra nueva']);
     }
     const buf = Buffer.from(await wb.xlsx.writeBuffer());
     const doc = ctx.almacen.guardar(buf, `Precios aprobados para el Excel ${new Date().toISOString().slice(0, 10)}.xlsx`, 'exportacion', TIPOS_HOJA.slice(0, 1), usuarioId(req));

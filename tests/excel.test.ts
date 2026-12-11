@@ -322,7 +322,7 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
     const filas = (await e.pedir('GET', `/api/importaciones/${r.importacion.id}?clasificacion=compra`)).json.filas;
     const f = (n: number, hoja = 'MED CRYSTAL') => filas.find((x: any) => x.fila === n && x.hoja === hoja);
     // Costos: el descuento se deduce del «Costo final» y no se aplica de nuevo; regalo = empaque; impuesto y tarjeta fuera del costo
-    expect(f(2).datos).toMatchObject({ costo_unitario: '450', costo_neto_cent: 38250, descuento_pct: '15', empaque_unitario_cent: 8000, costo_total_unitario_cent: 46250, precio_sugerido_cent: 90000, precio_venta_final_cent: 105000, fecha: '2025-11-22', referencia_im: 'PUR10', secuencia: 10, proveedor: 'MED CRYSTAL', codigo_proveedor: 'ARP9-8' });
+    expect(f(2).datos).toMatchObject({ costo_unitario: '450', costo_neto_cent: 38250, descuento_pct: '15', empaque_unitario_cent: 8000, costo_total_unitario_cent: 38250, precio_sugerido_cent: 90000, precio_venta_final_cent: 105000, fecha: '2025-11-22', referencia_im: 'PUR10', secuencia: 10, proveedor: 'MED CRYSTAL', codigo_proveedor: 'ARP9-8' });
     expect(f(3).datos).toMatchObject({ descuento_pct: '20', costo_neto_cent: 16000 });
     // 2025-07-12 entre noviembre y diciembre de 2025: Excel invirtió día y mes; las fechas de Lunett son día/mes/año → 07/12/2025, con aviso
     expect(f(4).datos).toMatchObject({ fecha: '2025-12-07', fecha_sugerida: '2025-12-07', fecha_estado: 'corregida_dma' });

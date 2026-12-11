@@ -41,7 +41,7 @@ export interface EntradaPrecioExcel {
 export const NOMBRE_BASE: Record<BasePrecio, string> = {
   costo_factura: 'costo de factura (antes de descuento)',
   costo_neto: 'costo neto (con descuento, sin envío)',
-  costo_total: 'costo total por unidad (con envío y empaque)',
+  costo_total: 'costo total por unidad (con envío, sin empaque)',
 };
 
 const cent = (x: Dec) => x.toDecimalPlaces(0, D.ROUND_HALF_UP).toNumber();

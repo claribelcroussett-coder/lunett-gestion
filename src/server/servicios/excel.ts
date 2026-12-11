@@ -22,7 +22,7 @@ export const CAMPOS = {
   importe_linea: 'Importe de la línea',
   envio_unitario: 'Envío unitario (DOP)',
   empaque_unitario: 'Empaque / regalo unitario (DOP)',
-  costo_total_unitario: 'Costo total unitario (DOP, con envío y empaque)',
+  costo_total_unitario: 'Costo total unitario (DOP; el empaque/regalo no se cuenta como costo)',
   precio_sugerido: 'Precio sugerido (cálculo del Excel)',
   precio_venta_final: 'Precio de venta final',
   fecha: 'Fecha de compra',
@@ -446,11 +446,16 @@ export function clasificarFilas(hojas: Hoja[], mapeo: Mapeo): FilaClasificada[] 
         } else base.conflictos.push(`La hoja está en ${moneda} y la fila no tiene costo unitario en DOP: el costo en pesos queda pendiente.`);
         const envioCent = pesosACentavos(numerico('envio_unitario')?.toString());
         const empaqueCent = pesosACentavos(numerico('empaque_unitario')?.toString());
-        let totalCent = pesosACentavos(totalU?.toString());
-        if (totalCent != null) traza.push(`Costo total unitario según el Excel: ${(totalCent / 100).toFixed(2)} DOP.`);
-        else if (netoDopCent != null) {
-          totalCent = netoDopCent + (envioCent ?? 0) + (empaqueCent ?? 0);
-          traza.push(`Costo total unitario = neto ${(netoDopCent / 100).toFixed(2)} + envío ${((envioCent ?? 0) / 100).toFixed(2)} + empaque/regalo ${((empaqueCent ?? 0) / 100).toFixed(2)} = ${(totalCent / 100).toFixed(2)} DOP. Impuesto y comisión de tarjeta del Excel no se suman al costo (son gastos de venta).`);
+        // El empaque/regalo es una referencia para el precio de venta: no se suma al costo del producto.
+        const totalExcel = pesosACentavos(totalU?.toString());
+        let totalCent: number | null = null;
+        if (netoDopCent != null) {
+          totalCent = netoDopCent + (envioCent ?? 0);
+          traza.push(`Costo unitario del producto = neto ${(netoDopCent / 100).toFixed(2)} + envío ${((envioCent ?? 0) / 100).toFixed(2)} = ${(totalCent / 100).toFixed(2)} DOP.` + (empaqueCent ? ` Empaque/regalo ${(empaqueCent / 100).toFixed(2)} aparte, solo para el precio.` : '') + ' Impuesto y comisión de tarjeta del Excel no se suman al costo (son gastos de venta).');
+          if (totalExcel != null && totalExcel !== totalCent) traza.push(`El Excel muestra un costo total de ${(totalExcel / 100).toFixed(2)} DOP${empaqueCent && totalExcel === totalCent + empaqueCent ? ' (incluye el empaque/regalo)' : ''}.`);
+        } else if (totalExcel != null) {
+          totalCent = empaqueCent ? totalExcel - empaqueCent : totalExcel;
+          traza.push(`Costo total unitario según el Excel: ${(totalExcel / 100).toFixed(2)} DOP` + (empaqueCent ? ` − empaque/regalo ${(empaqueCent / 100).toFixed(2)} = ${(totalCent / 100).toFixed(2)} DOP (el empaque no es costo).` : '.'));
         }
         const precioCel = get('precio_venta_final');
         const precio = numerico('precio_venta_final');

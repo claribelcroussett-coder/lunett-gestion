@@ -10,6 +10,7 @@ import {
 import { recibirFactura, extraerEnCompra } from '../servicios/facturas.js';
 import { extraccionConfigurada } from '../servicios/extraccion.js';
 import { buscarCodigos, secuenciaProveedor, categoriasConocidas } from '../servicios/codigos.js';
+import { comprasConEmpaqueEnCosto, quitarEmpaqueDelCosto } from '../servicios/revisionEmpaque.js';
 
 export async function leerArchivo(req: FastifyRequest): Promise<{ buf: Buffer; nombre: string; campos: Record<string, string> }> {
   const parte = await req.file({ limits: { fileSize: 25 * 1024 * 1024 } });
@@ -96,6 +97,14 @@ function detalleCompra(ctx: Contexto, id: number) {
 }
 
 export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
+  // Compras ya confirmadas cuyo costo incluye el empaque (criterio anterior): solo se listan.
+  app.get('/api/compras/revision-empaque', async () => ({ compras: comprasConEmpaqueEnCosto(ctx.db) }));
+  // Corrección explícita, compra por compra o varias a la vez, siempre a petición de la propietaria.
+  app.post('/api/compras/revision-empaque/aplicar', async (req) => {
+    const { ids } = z.object({ ids: z.array(z.number().int().positive()).min(1).max(1000) }).strict().parse(req.body);
+    return quitarEmpaqueDelCosto(ctx.db, ids, usuarioId(req));
+  });
+
   app.get('/api/compras', async (req) => {
     const q = z.object({ estado: z.string().optional(), buscar: z.string().optional() }).parse(req.query);
     const cond: string[] = [];

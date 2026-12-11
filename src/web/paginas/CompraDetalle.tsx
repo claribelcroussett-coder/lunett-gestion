@@ -426,7 +426,7 @@ export default function CompraDetalle() {
             <h2>Precio sugerido de esta factura</h2>
             <p className="tenue">
               <small>
-                <strong>Base</strong> = (costo unitario neto + envío por unidad) × 2. <strong>Sugerido</strong> = base + base × % tarjeta + base × % impuesto + empaque por unidad. Sin redondeo: usted ajusta y aprueba el precio final.
+                <strong>Costo unitario</strong> = costo neto + envío por unidad (sin empaque). <strong>Base</strong> = costo unitario × 2. <strong>Sugerido</strong> = base + base × % tarjeta + base × % impuesto + empaque por unidad. Sin redondeo: usted ajusta y aprueba el precio final. El empaque es solo una referencia para el precio: no suma al costo del inventario, al total de la factura ni a su cuadre, y no crea gastos.
               </small>
             </p>
             <div className="campos">
@@ -443,7 +443,7 @@ export default function CompraDetalle() {
                 </select>
               </label>
               <label className="campo">
-                <span>Empaque por unidad (RD$)</span>
+                <span>Empaque por unidad (RD$, solo para el precio)</span>
                 <CampoPesos valor={cab.empaque_unitario_cent ?? null} placeholder="0" disabled={!editable} onCambio={(v) => cambiarCab('empaque_unitario_cent', v)} />
               </label>
               <label className="campo">
@@ -478,13 +478,15 @@ export default function CompraDetalle() {
                         <dd>
                           {rd(l.desglose_precio.neto_cent)} + {rd(l.desglose_precio.envio_unitario_cent)}
                         </dd>
+                        <dt>Costo unitario</dt>
+                        <dd>{rd(l.desglose_precio.neto_cent + l.desglose_precio.envio_unitario_cent)}</dd>
                         <dt>Base (× 2)</dt>
                         <dd>{rd(l.desglose_precio.base_cent)}</dd>
                         <dt>Tarjeta {l.desglose_precio.tarjeta_pct} %</dt>
                         <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
                         <dt>Impuesto {l.desglose_precio.impuesto_pct} %</dt>
                         <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
-                        <dt>Empaque</dt>
+                        <dt>+ Empaque (aparte)</dt>
                         <dd>{rd(l.desglose_precio.empaque_cent)}</dd>
                         <dt className="total">Sugerido</dt>
                         <dd className="total">{rd(l.desglose_precio.sugerido_cent)}</dd>
@@ -526,7 +528,7 @@ export default function CompraDetalle() {
                     {cab.metodo_prorrateo === 'manual' && <th className="num">Envío línea RD$</th>}
                     <th className="num">Neto unit.</th>
                     <th className="num">Envío unit.</th>
-                    <th className="num">Costo total unit.</th>
+                    <th className="num" title="Costo neto + envío. No incluye empaque">Costo unit. (sin empaque)</th>
                     <th className="num">Sugerido</th>
                     <th className="num">Precio final aprobado</th>
                     {editable && <th></th>}

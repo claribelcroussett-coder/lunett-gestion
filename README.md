@@ -204,7 +204,11 @@ En cada compra, la sección **«Precio sugerido de esta factura»** guarda en es
 - **Base** = (costo unitario neto + envío por unidad repartido) × 2
 - **Precio sugerido** = base + base × % tarjeta + base × % impuesto + empaque por unidad
 
-Ambos porcentajes van sobre la misma base. No hay redondeo comercial; solo se lleva al centavo. «Guardar y recalcular» actualiza los sugeridos y muestra el desglose por producto, sin volver a leer la factura. Los precios finales aprobados y los escritos sin aprobar se conservan. El empaque también cuenta en el costo total por unidad.
+Ambos porcentajes van sobre la misma base. No hay redondeo comercial; solo se lleva al centavo. «Guardar y recalcular» actualiza los sugeridos y muestra el desglose por producto, sin volver a leer la factura. Los precios finales aprobados y los escritos sin aprobar se conservan.
+
+**El empaque no es costo del producto.** Costo unitario = costo neto + envío por unidad. El empaque solo se suma al precio sugerido: no aumenta el costo del inventario, el total de la factura ni su cuadre, y no crea gastos (el gasto real se registra aparte). Se muestra por separado en el desglose y en la exportación de precios para el Excel. Lo mismo vale para el «Regalo» del Excel al importar.
+
+Las compras ya confirmadas o importadas que quedaron con el criterio anterior aparecen en **Compras y facturas → «Costos con empaque incluido»**. No se cambian solas: la corrección (restar el empaque del costo por unidad) se hace compra por compra o todas a la vez, con confirmación, y queda en el historial. No toca precios, cantidades ni inventario.
 
 Esta fórmula se usa siempre que la factura tenga alguno de esos valores, o cuando el proveedor no tenga regla de precio. Solo si la factura los deja vacíos y el proveedor tiene una regla de precio, se usa esa regla (abajo).
 
