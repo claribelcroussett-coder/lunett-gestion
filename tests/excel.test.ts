@@ -222,3 +222,156 @@ describe('Catálogo y piezas compuestas', () => {
     expect((await e.pedir('GET', `/publico/fotos/inventado`, undefined, { sinCookie: true })).status).toBe(404);
   });
 });
+
+/**
+ * Libro sintético con la estructura real de "Inventario LUNETT.xlsx" (sin sus datos):
+ * hojas por proveedor con «Precio unitario FINAL» = costo × 2, «Costo final» con el descuento ya aplicado,
+ * «Regalo», fecha y referencia PUR en la zona «Suplidor», fechas escritas como texto d/m/aa mezcladas con
+ * celdas de fecha que Excel pudo invertir, piezas armadas (fila sin código debajo) y una hoja «Gastos» con PUR.
+ */
+async function libroLunettReal(opciones: { fechaPUR11?: string } = {}) {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('MED CRYSTAL');
+  ws.addRow(['Codigo', 'Codigo', 'Articulo', 'Cantidad', 'Costo', 'Desc', 'Costo final', 'Costo Total', 'Costo Total Final', 'Precio  unitario FINAL', 'envio', 'Regalo', 'Impuesto 18%', 'Tarjeta 5.95%', 'Precio final', 'Precio total', 'Ganancia', 'Ganancia %', 'Ganancia Total', 'Suplidor', 'Cantidad actual']);
+  const fila = (cod: string | null, prov: string, art: string, cant: number, costo: number, netoF: string, neto: number, regalo: number, precio: number | null, suplidor: unknown, ref: string | null, extra?: unknown) => {
+    const r = ws.rowCount + 1;
+    ws.addRow([
+      cod, prov, art, cant, costo, { formula: `G${r}/E${r}-1`, result: neto / costo - 1 }, { formula: netoF.replace(/#/g, String(r)), result: neto },
+      { formula: `D${r}*G${r}`, result: cant * neto }, { formula: `G${r}*D${r}`, result: cant * neto }, { formula: `E${r}*2`, result: costo * 2 },
+      null, regalo, 0, { formula: `(J${r}+L${r}+M${r}+K${r})*4.95%`, result: 1 }, precio, null, { formula: `O${r}-(K${r}+G${r})`, result: 1 }, { formula: `O${r}/G${r}-1`, result: 1 }, null, suplidor, ref, extra ?? null,
+    ]);
+  };
+  // PUR10: fecha escrita como texto (segura), día > 12
+  fila('M01', 'ARP9-8', 'Argolla plata', 2, 450, 'E#-67.5', 382.5, 80, 1050, '22/11/2025', 'PUR10', 'RD$1,020');
+  fila('M02', 'ARP1', 'Anillo corazón', 1, 200, 'E#-(E#*0.2)', 160, 50, 500, '22/11/2025', 'PUR10');
+  // PUR11: celda de fecha 2025-07-12 (Excel pudo leer «7/12/25» como 12 de julio); vecinas: noviembre y diciembre 2025
+  fila('M01', 'ARP9-8', 'Argolla plata', 3, 450, 'E#-67.5', 382.5, 80, 1150, new Date(opciones.fechaPUR11 ?? '2025-07-12'), 'PUR11');
+  // PUR12: texto 20/12/2025
+  fila('M03', 'DJ1', 'Dije luna', 1, 300, 'E#', 300, 50, 900, '20/12/2025', 'PUR12');
+  // Pieza armada: la ganancia de M04 incluye la fila de abajo (cadena sin código)
+  const r = ws.rowCount + 1;
+  fila('M04', 'DJ2', 'Dije estrella', 1, 300, 'E#', 300, 50, 1200, '20/12/2025', 'PUR12');
+  ws.getCell(`Q${r}`).value = { formula: `O${r}-(G${r}+G${r + 1})`, result: 800 };
+  fila(null, 'CAD', 'Cadena', 1, 100, 'E#', 100, 0, null, '20/12/2025', 'PUR12');
+  // Bloque sin referencia: la primera fila tiene fecha y las siguientes no
+  fila('M05', 'X1', 'Arete gota', 1, 150, 'E#', 150, 50, 450, '15/01/2026', null, 13370);
+  fila('M06', 'X2', 'Arete aro', 1, 150, 'E#', 150, 50, 450, null, null);
+
+  const co = wb.addWorksheet('ROEL Colombia PLATA');
+  co.addRow(['Codigo', 'Codigo Roel', 'Articulo', 'Cantidad', 'Costo unitario cop', 'Desc', 'Costo unitario final', 'Costo Total COP', 'Costo total DOP', 'Costo unitario DOP', 'envio', 'Regalo', 'Precio  unitario FINAL', 'Impuesto 18%', 'Tarjeta 4.95%', 'Precio final', 'Precio total', 'Ganancia', 'Ganancia %', 'Ganancia Total', 'Suplidor']);
+  co.addRow(['RP1', 'P0116', 'Dije', 1, 33150, { formula: 'G2/E2-1', result: 0 }, 33150, { formula: 'G2*D2', result: 33150 }, { formula: 'H2/4500*65', result: 478.83 }, { formula: 'G2/4500*65', result: 478.83 }, null, 50, { formula: '(J2+K2)*2', result: 957.67 }, null, null, 1570, null, null, null, null, '14/11/2025', 'PUR13']);
+
+  const g = wb.addWorksheet('Gastos');
+  g.addRow([]);
+  g.addRow(['Fecha Factura', 'Proveedor', 'Monto Total', 'COL', '/USD', 'Cambio', 'Ref']);
+  g.addRow(['30/11/2025', 'MedCrystal', 1350, null, null, null, 'PUR11']);
+  g.addRow(['29/11/2025', 'Dume', 875, null, null, null, 'EXP13']);
+  g.addRow(['21/11/2025', 'Roel', 500, null, null, null, 'PUR9']);
+  g.addRow(['25/12/2025', 'Roel', 700, null, null, null, 'PUR14']);
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+function mapeoSugerido(analisis: any[], extra: Record<string, unknown> = {}) {
+  return Object.fromEntries(
+    analisis.map((h) => {
+      const columnas: Record<string, number> = {};
+      for (const e of h.encabezados) if (e.sugerido) columnas[e.sugerido] = e.col;
+      return [h.nombre, { tipo: h.tipo_sugerido, fila_encabezado: h.fila_encabezado, moneda: h.moneda_sugerida, columnas, ...extra }];
+    }),
+  );
+}
+
+describe('Importador con la estructura real del Excel de Lunett', () => {
+  it('reconoce columnas: precio final ≠ «Precio unitario FINAL», costo con descuento, regalo, códigos y moneda', async () => {
+    const e = await crearEntorno();
+    const r = await importar(e, await libroLunettReal());
+    const med = r.analisis.find((h: any) => h.nombre === 'MED CRYSTAL');
+    const col = (campo: string) => med.encabezados.find((x: any) => x.sugerido === campo)?.letra;
+    expect(col('codigo_producto')).toBe('A');
+    expect(col('codigo_proveedor')).toBe('B');
+    expect(col('costo_unitario')).toBe('E');
+    expect(col('costo_neto_unitario')).toBe('G');
+    expect(col('precio_sugerido')).toBe('J');
+    expect(col('precio_venta_final')).toBe('O');
+    expect(col('empaque_unitario')).toBe('L');
+    expect(col('proveedor')).toBe('T');
+    expect(col('cantidad')).toBe('D'); // nunca «Cantidad actual»
+    expect(med.encabezados.find((x: any) => x.texto === 'Costo Total').sugerido).toBeNull(); // importe de línea, no unitario
+    expect(med.avisos.join(' ')).toMatch(/precio sugerido, no como precio final/);
+    const co = r.analisis.find((h: any) => h.nombre === 'ROEL Colombia PLATA');
+    expect(co.moneda_sugerida).toBe('COP');
+    expect(co.encabezados.find((x: any) => x.sugerido === 'costo_unitario_dop').letra).toBe('J');
+    const gastos = r.analisis.find((h: any) => h.nombre === 'Gastos');
+    expect(gastos.tipo_sugerido).toBe('ignorar'); // totales de compras PUR: no son gastos
+  });
+
+  it('fechas: texto d/m, inversión día/mes por el orden PUR, filas heredadas, PUR, piezas armadas y costos sin doble descuento', async () => {
+    const e = await crearEntorno();
+    const r = await importar(e, await libroLunettReal());
+    const mapeo = mapeoSugerido(r.analisis);
+    const vp = await e.pedir('PUT', `/api/importaciones/${r.importacion.id}/mapeo`, { mapeo });
+    expect(vp.status).toBe(200);
+    const v = vp.json.vista_previa;
+    expect(v.compras_agrupadas).toBe(5); // PUR10, PUR11, PUR12, bloque sin PUR, PUR13
+    expect(v.compras_con_referencia_im).toBe(4);
+    expect(v.fechas.invertidas_probables).toBe(1);
+    expect(v.fechas.heredadas).toBe(1);
+    expect(v.piezas_compuestas).toBe(1);
+    const filas = (await e.pedir('GET', `/api/importaciones/${r.importacion.id}?clasificacion=compra`)).json.filas;
+    const f = (n: number, hoja = 'MED CRYSTAL') => filas.find((x: any) => x.fila === n && x.hoja === hoja);
+    // Costos: el descuento se deduce del «Costo final» y no se aplica de nuevo; regalo = empaque; impuesto y tarjeta fuera del costo
+    expect(f(2).datos).toMatchObject({ costo_unitario: '450', costo_neto_cent: 38250, descuento_pct: '15', empaque_unitario_cent: 8000, costo_total_unitario_cent: 46250, precio_sugerido_cent: 90000, precio_venta_final_cent: 105000, fecha: '2025-11-22', referencia_im: 'PUR10', secuencia: 10, proveedor: 'MED CRYSTAL', codigo_proveedor: 'ARP9-8' });
+    expect(f(3).datos).toMatchObject({ descuento_pct: '20', costo_neto_cent: 16000 });
+    // 2025-07-12 entre noviembre y diciembre de 2025: se sugiere 07/12/2025 y queda pendiente (no se corrige sola)
+    expect(f(4).datos).toMatchObject({ fecha: null, fecha_sugerida: '2025-12-07', fecha_estado: 'invertida' });
+    expect(f(4).conflictos.join(' ')).toMatch(/día y mes invertidos/);
+    // Pieza armada
+    expect(f(6).conflictos.join(' ')).toMatch(/Pieza compuesta/);
+    expect(f(7).datos.componente_de).toBe('M04');
+    expect(f(7).conflictos.join(' ')).not.toMatch(/Sin código Lunett/);
+    // Bloque sin PUR: la segunda fila hereda la fecha como sugerencia; el total del grupo (13370) no se toma como dato
+    expect(f(8).datos).toMatchObject({ fecha: '2026-01-15', referencia_im: null });
+    expect(f(9).datos).toMatchObject({ fecha: null, fecha_sugerida: '2026-01-15', fecha_estado: 'heredada' });
+    // Hoja en COP: costo en DOP tomado de la columna convertida del Excel
+    expect(f(2, 'ROEL Colombia PLATA').datos).toMatchObject({ moneda_origen: 'COP', costo_neto_cent: 47883, empaque_unitario_cent: 5000, precio_venta_final_cent: 157000, fecha: '2025-11-14' });
+    // M01: la compra más reciente (PUR11) tiene fecha dudosa → precio pendiente, no se elige en silencio el de PUR10
+    expect(v.precios_pendientes.map((p: any) => p.codigo)).toContain('M01');
+
+    // Aceptando las fechas sugeridas, M01 toma el precio de PUR11 (07/12/2025)
+    const mapeo2 = mapeoSugerido(r.analisis, { fechas_dudosas: 'aceptar_sugeridas' });
+    const vp2 = await e.pedir('PUT', `/api/importaciones/${r.importacion.id}/mapeo`, { mapeo: mapeo2 });
+    expect(vp2.json.vista_previa.precios_pendientes.map((p: any) => p.codigo)).not.toContain('M01');
+    const ap = await e.pedir('POST', `/api/importaciones/${r.importacion.id}/aplicar`, {});
+    expect(ap.json.resumen).toMatchObject({ compras_nuevas: 5, lineas_nuevas: 9 });
+    const m01 = (await e.pedir('GET', '/api/productos/M01')).json;
+    expect(m01.estado.precio).toMatchObject({ estado: 'vigente', precio_cent: 115_000 });
+    const compras = (await e.pedir('GET', '/api/compras')).json;
+    const pur11 = compras.find((c: any) => c.referencia_invoice_manager === 'PUR11');
+    expect(pur11).toMatchObject({ fecha_compra: '2025-12-07', secuencia_compra: 11, estado_compra: 'referencia_historica' });
+    const det = (await e.pedir('GET', `/api/compras/${pur11.id_compra}`)).json;
+    expect(det.lineas[0].calculo_traza.join(' ')).toMatch(/hoja "MED CRYSTAL", fila 4/);
+
+    // Reimportar el mismo archivo no duplica nada
+    const r2 = await importar(e, await libroLunettReal());
+    await e.pedir('PUT', `/api/importaciones/${r2.importacion.id}/mapeo`, { mapeo: mapeo2 });
+    const ap2 = await e.pedir('POST', `/api/importaciones/${r2.importacion.id}/aplicar`, {});
+    expect(ap2.json.resumen).toMatchObject({ compras_nuevas: 0, lineas_nuevas: 0, lineas_existentes: 9 });
+  });
+
+  it('una fecha corregida en el Excel no crea otra compra y no pisa la fecha guardada', async () => {
+    const e = await crearEntorno();
+    const r = await importar(e, await libroLunettReal());
+    const mapeo = mapeoSugerido(r.analisis);
+    await e.pedir('PUT', `/api/importaciones/${r.importacion.id}/mapeo`, { mapeo });
+    await e.pedir('POST', `/api/importaciones/${r.importacion.id}/aplicar`, {});
+    const pur11 = (await e.pedir('GET', '/api/compras')).json.find((c: any) => c.referencia_invoice_manager === 'PUR11');
+    expect(pur11.fecha_compra).toBeNull(); // quedó pendiente
+    // La usuaria corrige la fecha en el Excel (texto 7/12/2025): la compra PUR11 se reconoce y se completa su fecha
+    const r2 = await importar(e, await libroLunettReal({ fechaPUR11: '2025-12-07' }));
+    await e.pedir('PUT', `/api/importaciones/${r2.importacion.id}/mapeo`, { mapeo });
+    const ap = await e.pedir('POST', `/api/importaciones/${r2.importacion.id}/aplicar`, {});
+    expect(ap.json.resumen).toMatchObject({ compras_nuevas: 0, fechas_completadas: 1 });
+    expect((await e.pedir('GET', '/api/compras')).json).toHaveLength(5);
+    expect((await e.pedir('GET', `/api/compras/${pur11.id_compra}`)).json.compra.fecha_compra).toBe('2025-12-07');
+  });
+});

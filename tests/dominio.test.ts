@@ -193,6 +193,16 @@ describe('Selección del precio vigente', () => {
     const r = seleccionarPrecioVigente([cand({ id_compra: 1 }), cand({ id_compra: 2, fecha_compra: null })]);
     expect(r).toMatchObject({ estado: 'pendiente_revision' });
   });
+  it('una sola compra sin fecha: no hay nada que elegir, vale su precio aprobado', () => {
+    const r = seleccionarPrecioVigente([cand({ id_compra: 7, fecha_compra: null, precio_venta_final_cent: 90_000 })]);
+    expect(r).toMatchObject({ estado: 'vigente', precio_cent: 90_000, compra: 7 });
+    // ...pero dos líneas de la misma compra con precios distintos siguen pendientes
+    const r2 = seleccionarPrecioVigente([
+      cand({ id_compra: 7, id_linea_compra: 1, fecha_compra: null, precio_venta_final_cent: 90_000 }),
+      cand({ id_compra: 7, id_linea_compra: 2, fecha_compra: null, precio_venta_final_cent: 95_000 }),
+    ]);
+    expect(r2.estado).toBe('pendiente_revision');
+  });
   it('la compra más reciente sin precio aprobado no cae en silencio al precio anterior', () => {
     const r = seleccionarPrecioVigente([
       cand({ id_compra: 1, fecha_compra: '2026-01-01', precio_venta_final_cent: 100_000 }),

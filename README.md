@@ -142,6 +142,20 @@ No hay una API pública documentada para esta aplicación. La integración es po
 - Los precios aprobados en la aplicación quedan pendientes de anotar en el Excel. *Conexiones → Descargar precios pendientes para el Excel* genera una lista con hoja y fila de origen. La aplicación no escribe en su Excel.
 - OneDrive: registre una aplicación en Microsoft Entra ID («Cuentas de cualquier directorio organizativo y cuentas personales de Microsoft»), con URL de redirección `APP_URL_PUBLICA/api/oauth/onedrive/callback` y permisos delegados **`Files.Read`, `User.Read`, `offline_access`** (solo lectura). La aplicación indica si la cuenta es personal o de empresa. Detecta cambios por la versión del archivo y crea una nueva vista previa de importación; nunca escribe, así que no hay ciclos de sincronización.
 
+#### Cómo se lee «Inventario LUNETT.xlsx»
+- **Columnas:** A = código Lunett; la segunda columna «Codigo…» (Codigo Roel, COD AV…) = código del proveedor. «Precio final» es el precio oficial. «Precio unitario FINAL» (costo × 2) se guarda solo como *precio sugerido*. «Costo final», «Costo unitario final» y «Costo c/desc» ya tienen el descuento aplicado: el descuento se deduce de ellos y no se vuelve a restar. «Regalo» es empaque. «Costo Total…» son importes de línea, no unitarios. «Cantidad actual» no se usa: el inventario viene de Invoice Manager. Impuesto 18 % y Tarjeta no se suman al costo: son gastos de venta, y sus fórmulas varían de fila en fila.
+- **Hojas en otra moneda** (ROEL Colombia, FLORIPONDIA, AVE MARIA, ALIEXPRESS): el costo en pesos se toma de la columna «Costo unitario DOP» del Excel, sin recalcular la tasa. La compra queda en DOP y el valor original aparece en la traza.
+- **Columna «Suplidor» y las de al lado:** contienen fechas, nombres de proveedor, referencias **PURnn** (número de compra de Invoice Manager, que sirve de referencia y secuencia), EXPnn y totales del grupo. Cada valor va a su lugar.
+- **Fechas:**
+  - Las fechas escritas como texto se leen como día/mes/año.
+  - Las celdas de fecha con día ≤ 12 pueden tener día y mes invertidos. Se comparan con las compras vecinas (por PUR o por filas). Si solo la fecha invertida encaja, se *sugiere*; si no se puede decidir, queda *pendiente*.
+  - Una fila sin fecha en un bloque continuo hereda la fecha como sugerencia.
+  - Nada se corrige solo. En cada hoja puede elegir «Usar la fecha sugerida».
+  - Si corrige después la fecha en el Excel y vuelve a importar, la compra se reconoce y su fecha se completa sin duplicarla.
+- **Piezas armadas:** una fila sin código debajo de un producto, cuando las fórmulas de ganancia suman ambas filas (por ejemplo una cadena bajo un dije), se marca como componente de esa pieza.
+- **Hoja «Gastos»:** se sugiere ignorarla porque sus filas PUR son totales de compras que ya están en las hojas de proveedor. Sus fechas sí se usan para revisar el orden.
+- **Precio vigente:** con una sola compra no hace falta fecha. Con varias, manda la más reciente por fecha y PUR, nunca la posición de la fila.
+
 ### Google Drive (fotos)
 Proyecto en Google Cloud con la API de Drive habilitada y un cliente OAuth web. Redirección `APP_URL_PUBLICA/api/oauth/google_drive/callback`, permiso **`drive.readonly`**. Indique la carpeta de fotos en *Conexiones* e importe las imágenes desde *Fotos*.
 
@@ -159,4 +173,4 @@ Proyecto en Google Cloud con la API de Drive habilitada y un cliente OAuth web. 
 
 ## 9. Pruebas
 
-`npm test` ejecuta 60 pruebas: prorrateo Medcrystal (RD$13 por unidad, total RD$12,000), repartos con centavos, impuestos incluidos, factura duplicada, reposición del mismo producto, selección del precio más reciente, fechas ausentes y compras empatadas, piezas compuestas, credenciales ausentes, fallos y reintentos de sincronización con WhatAlo (simulado), datos dudosos, acceso privado a documentos y datos, importación del Excel y servicio de la interfaz.
+`npm test` ejecuta 64 pruebas: prorrateo Medcrystal (RD$13 por unidad, total RD$12,000), repartos con centavos, impuestos incluidos, factura duplicada, reposición del mismo producto, selección del precio más reciente, fechas ausentes y compras empatadas, piezas compuestas, credenciales ausentes, fallos y reintentos de sincronización con WhatAlo (simulado), datos dudosos, acceso privado a documentos y datos, importación del Excel (incluida su estructura real: «Precio unitario FINAL», costo con descuento, fechas en «Suplidor», PUR, día/mes invertido, piezas armadas, hojas en COP/USD) y servicio de la interfaz.

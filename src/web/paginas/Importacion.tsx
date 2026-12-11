@@ -18,11 +18,16 @@ interface Hoja {
   formulas: { col: number; letra: string; encabezado: string; patrones: { patron: string; ejemplo: string; filas: number }[]; sin_resultado: number; con_error: number }[];
   muestra: Celda[][];
   tipo_sugerido: string;
+  moneda_sugerida?: string;
+  referencias_im?: number;
+  avisos?: string[];
 }
 interface MapeoHoja {
   tipo: string;
   fila_encabezado: number;
   proveedor?: string | null;
+  moneda?: string | null;
+  fechas_dudosas?: 'pendiente' | 'aceptar_sugeridas' | null;
   columnas: Record<string, number>;
 }
 interface Fila {
@@ -48,6 +53,30 @@ interface Detalle {
   importaciones_previas_mismo_archivo?: { id: number; estado: string }[];
 }
 
+const ROTULOS: Record<string, string> = {
+  filas: 'filas leídas',
+  compras_lineas: 'líneas de compra',
+  compras_agrupadas: 'compras',
+  compras_con_referencia_im: 'compras con referencia PUR',
+  productos: 'códigos Lunett',
+  ventas: 'ventas',
+  gastos: 'gastos',
+  componentes: 'componentes',
+  excluidas: 'filas excluidas',
+  con_conflictos: 'filas con avisos',
+  codigos_con_reposiciones: 'códigos con reposiciones',
+  piezas_compuestas: 'piezas compuestas',
+  precios_vigentes: 'códigos con precio vigente',
+};
+const ROTULOS_FECHAS: Record<string, string> = {
+  del_excel: 'fecha del Excel',
+  invertidas_probables: 'día/mes invertido probable',
+  heredadas: 'sin fecha: se sugiere la de la fila anterior',
+  ambiguas: 'ambiguas',
+  fuera_de_orden: 'fuera del orden PUR',
+  sin_fecha: 'sin fecha',
+  usadas: 'con fecha usada',
+};
 const TIPOS: Record<string, string> = { excel_inventario: 'Excel de inventario', im_existencias: 'Existencias de Invoice Manager', im_ventas: 'Ventas de Invoice Manager' };
 const CLASES: Record<string, string> = { compra: 'Compras', producto: 'Productos', venta: 'Ventas', gasto: 'Gastos', componente: 'Componentes', existencia: 'Existencias', excluida: 'Excluidas' };
 
@@ -61,7 +90,7 @@ function texto(c: Celda | undefined) {
 function sugerirMapeo(h: Hoja): MapeoHoja {
   const columnas: Record<string, number> = {};
   for (const e of h.encabezados) if (e.sugerido && columnas[e.sugerido] === undefined) columnas[e.sugerido] = e.col;
-  return { tipo: h.tipo_sugerido, fila_encabezado: h.fila_encabezado, proveedor: null, columnas };
+  return { tipo: h.tipo_sugerido, fila_encabezado: h.fila_encabezado, proveedor: null, moneda: h.moneda_sugerida ?? 'DOP', fechas_dudosas: 'pendiente', columnas };
 }
 
 export default function Importacion() {
@@ -161,12 +190,39 @@ export default function Importacion() {
                     <input inputMode="numeric" value={m.fila_encabezado} onChange={(e) => set({ fila_encabezado: Math.max(1, Number(e.target.value) || 1) })} />
                   </label>
                   {m.tipo === 'compras' && (
-                    <label className="campo">
-                      <span>Proveedor de la hoja</span>
-                      <input value={m.proveedor ?? ''} placeholder={h.nombre} onChange={(e) => set({ proveedor: e.target.value || null })} />
-                    </label>
+                    <>
+                      <label className="campo">
+                        <span>Proveedor de la hoja</span>
+                        <input value={m.proveedor ?? ''} placeholder={h.nombre} onChange={(e) => set({ proveedor: e.target.value || null })} />
+                      </label>
+                      <label className="campo">
+                        <span>Moneda de los costos de factura</span>
+                        <select value={m.moneda ?? 'DOP'} onChange={(e) => set({ moneda: e.target.value })}>
+                          <option value="DOP">Pesos dominicanos (DOP)</option>
+                          <option value="COP">Pesos colombianos (COP)</option>
+                          <option value="USD">Dólares (USD)</option>
+                        </select>
+                      </label>
+                      <label className="campo">
+                        <span>Fechas dudosas</span>
+                        <select value={m.fechas_dudosas ?? 'pendiente'} onChange={(e) => set({ fechas_dudosas: e.target.value as MapeoHoja['fechas_dudosas'] })}>
+                          <option value="pendiente">Dejarlas pendientes de revisión</option>
+                          <option value="aceptar_sugeridas">Usar la fecha sugerida (día/mes invertido o heredada de la fila anterior)</option>
+                        </select>
+                      </label>
+                    </>
                   )}
                 </div>
+                {m.tipo !== 'ignorar' && m.moneda && m.moneda !== 'DOP' && m.columnas.costo_unitario_dop === undefined && (
+                  <div className="aviso alerta">Hoja en {m.moneda}: indique la columna «Costo unitario convertido a DOP» para guardar los costos en pesos.</div>
+                )}
+                {h.avisos && h.avisos.length > 0 && (
+                  <ul className="traza">
+                    {h.avisos.map((a, i) => (
+                      <li key={i}>{a}</li>
+                    ))}
+                  </ul>
+                )}
                 {m.tipo !== 'ignorar' && (
                   <>
                     <div className="campos" style={{ marginTop: 12 }}>
@@ -198,7 +254,8 @@ export default function Importacion() {
                         <ul className="traza">
                           {h.formulas.map((f) => (
                             <li key={f.col}>
-                              Columna {f.letra} «{f.encabezado}»: {f.patrones.map((p) => `${p.patron} (${p.filas} filas, ej. ${p.ejemplo})`).join('; ')}
+                              Columna {f.letra} «{f.encabezado}»: {f.patrones.slice(0, 3).map((p) => `${p.patron} (${p.filas} filas, ej. ${p.ejemplo})`).join('; ')}
+                              {f.patrones.length > 3 && ` … y ${f.patrones.length - 3} fórmulas distintas más (fórmulas no uniformes en esta columna)`}
                               {f.sin_resultado > 0 && <span className="chip ambar"> {f.sin_resultado} sin resultado guardado</span>}
                               {f.con_error > 0 && <span className="chip rojo"> {f.con_error} con error</span>}
                             </li>
@@ -310,10 +367,26 @@ export default function Importacion() {
               .map(([k, v]) => (
                 <div className="dato" key={k}>
                   <div className="valor">{v as number}</div>
-                  <div className="rotulo">{k.replace(/_/g, ' ')}</div>
+                  <div className="rotulo">{ROTULOS[k] ?? k.replace(/_/g, ' ')}</div>
                 </div>
               ))}
           </div>
+          {vista.fechas && (
+            <>
+              <h3 style={{ marginTop: 16 }}>Fechas de compra (líneas)</h3>
+              <div className="rejilla k4">
+                {Object.entries(vista.fechas as Record<string, number>).map(([k, v]) => (
+                  <div className="dato" key={k}>
+                    <div className="valor">{v}</div>
+                    <div className="rotulo">{ROTULOS_FECHAS[k] ?? k}</div>
+                  </div>
+                ))}
+              </div>
+              <p className="tenue">
+                Las fechas dudosas nunca se corrigen solas. «Día/mes invertido probable»: Excel guardó, por ejemplo, 12/07/2025 donde las compras vecinas indican 07/12/2025. Elija «Usar la fecha sugerida» en la hoja para aceptarlas, o corríjalas en el Excel o en cada compra.
+              </p>
+            </>
+          )}
           {Array.isArray(vista.precios_pendientes) && vista.precios_pendientes.length > 0 && (
             <div className="aviso alerta" style={{ marginTop: 14 }}>
               <strong>{vista.precios_pendientes.length} código(s) sin precio vigente claro</strong> (quedarán pendientes de revisión):

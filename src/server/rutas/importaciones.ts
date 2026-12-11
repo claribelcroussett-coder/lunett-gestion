@@ -68,7 +68,9 @@ const EsquemaMapeoExcel = z.record(
     tipo: z.enum(['compras', 'productos', 'ventas', 'gastos', 'componentes', 'ignorar']),
     fila_encabezado: z.number().int().min(1),
     proveedor: z.string().max(200).nullable().optional(),
-    columnas: z.record(z.string(), z.number().int().min(0)),
+    moneda: z.enum(['DOP', 'COP', 'USD']).nullable().optional(),
+    fechas_dudosas: z.enum(['pendiente', 'aceptar_sugeridas']).nullable().optional(),
+    columnas: z.partialRecord(z.enum(Object.keys(CAMPOS) as [keyof typeof CAMPOS, ...(keyof typeof CAMPOS)[]]), z.number().int().min(0)),
   }),
 );
 

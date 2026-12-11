@@ -4,7 +4,8 @@
  * Reglas:
  *  - Manda el precio final aprobado de la compra confirmada MÁS RECIENTE que contiene el código.
  *  - "Más reciente" = mayor fecha_compra y, a igual fecha, mayor secuencia_compra. Nunca la posición de fila.
- *  - Si alguna compra candidata no tiene fecha, o hay empate sin secuencia que lo resuelva -> pendiente de revisión.
+ *  - Si hay varias compras y alguna no tiene fecha, o hay empate sin secuencia que lo resuelva -> pendiente de revisión.
+ *    (Con una sola compra no hay nada que elegir: vale su precio aprobado aunque no tenga fecha.)
  *  - Si la compra más reciente no tiene precio aprobado, NO se usa en silencio el de una compra anterior.
  *  - Si la compra más reciente tiene dos líneas del mismo código con precios distintos -> pendiente.
  */
@@ -56,7 +57,8 @@ export function seleccionarPrecioVigente(lineas: LineaCandidata[]): SeleccionPre
   };
 
   const sinFecha = compras.filter((c) => !c.fecha);
-  if (sinFecha.length > 0) {
+  // Con una sola compra no hay que elegir cuál es la más reciente: la fecha solo hace falta para comparar.
+  if (sinFecha.length > 0 && compras.length > 1) {
     return {
       estado: 'pendiente_revision',
       motivo: `Hay ${sinFecha.length} compra(s) de este código sin fecha: no se puede determinar cuál es la más reciente.`,
