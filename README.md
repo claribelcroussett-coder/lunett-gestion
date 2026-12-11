@@ -29,6 +29,8 @@ Aplicación privada de Lunett Studio para cargar facturas de compra, calcular co
 
 ---
 
+> **Para usarla desde el celular**, vea [DESPLIEGUE.md](DESPLIEGUE.md): publicación en Railway, Render o Fly.io con disco persistente, costos y pasos.
+
 ## 2. Instalación
 
 Requisitos: Node.js 22 o superior, y en Linux las herramientas de compilación para `better-sqlite3` si no hay binario precompilado (`build-essential`, `python3`).
