@@ -43,6 +43,7 @@ interface Linea {
     impuesto_cent: number;
     empaque_cent: number;
     sugerido_cent: number;
+    formula?: 1 | 2;
   } | null;
 }
 interface Aviso {
@@ -435,11 +436,38 @@ export default function CompraDetalle() {
 
           <div className="tarjeta">
             <h2>Precio sugerido de esta factura</h2>
+            {c.formula_precio === 2 ? (
+              <p className="tenue">
+                <small>
+                  <strong>Costo del producto</strong> = solo el costo neto de compra. <strong>Base</strong> = costo neto × 2. <strong>Sugerido</strong> = base + envío por unidad + empaque por unidad + base × % impuesto + base × % tarjeta. Sin redondeo: usted ajusta y aprueba el precio final. El envío y el empaque no aumentan el costo del inventario. El envío sí cuenta en el total pagado de la factura; el empaque no, y no crea gastos.
+                </small>
+              </p>
+            ) : (
+              <>
+                {editable && (
+                  <div className="aviso alerta">
+                    Este borrador se creó antes de la fórmula vigente y conserva la anterior (el envío forma parte del costo).
+                    <div className="acciones">
+                      <button
+                        disabled={ocupado || sucio}
+                        onClick={async () => {
+                          if (!confirm('¿Usar la fórmula vigente en este borrador?\n\nCosto del producto = solo costo neto.\nSugerido = neto × 2 + envío + empaque + % impuesto y % tarjeta sobre la base.\n\nSe recalculan los costos y sugeridos con los datos guardados. Los precios finales no cambian y no se vuelve a leer la factura.')) return;
+                          const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/formula-vigente`)).catch(() => undefined);
+                          if (r) setDatos(r);
+                        }}
+                      >
+                        Usar la fórmula vigente en este borrador
+                      </button>
+                    </div>
+                  </div>
+                )}
             <p className="tenue">
               <small>
                 <strong>Costo unitario</strong> = costo neto + envío por unidad (sin empaque). <strong>Base</strong> = costo unitario × 2. <strong>Sugerido</strong> = base + base × % tarjeta + base × % impuesto + empaque por unidad. Sin redondeo: usted ajusta y aprueba el precio final. El empaque es solo una referencia para el precio: no suma al costo del inventario, al total de la factura ni a su cuadre, y no crea gastos.
               </small>
             </p>
+              </>
+            )}
             <div className="campos">
               <label className="campo">
                 <span>Envío total (RD$)</span>
@@ -484,6 +512,26 @@ export default function CompraDetalle() {
                         </strong>
                         <span className="tenue">{l.codigo_producto || 'código pendiente'}</span>
                       </div>
+                      {l.desglose_precio.formula === 2 ? (
+                      <dl>
+                        <dt>Costo neto (costo)</dt>
+                        <dd>{rd(l.desglose_precio.neto_cent)}</dd>
+                        <dt>Base (neto × 2)</dt>
+                        <dd>{rd(l.desglose_precio.base_cent)}</dd>
+                        <dt>+ Envío por unidad (aparte)</dt>
+                        <dd>{rd(l.desglose_precio.envio_unitario_cent)}</dd>
+                        <dt>+ Empaque (aparte)</dt>
+                        <dd>{rd(l.desglose_precio.empaque_cent)}</dd>
+                        <dt>+ Impuesto {l.desglose_precio.impuesto_pct} %</dt>
+                        <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
+                        <dt>+ Tarjeta {l.desglose_precio.tarjeta_pct} %</dt>
+                        <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
+                        <dt className="total">Sugerido</dt>
+                        <dd className="total">{rd(l.desglose_precio.sugerido_cent)}</dd>
+                        <dt>Precio final</dt>
+                        <dd>{l.precio_venta_final_cent != null ? `${rd(l.precio_venta_final_cent)}${l.precio_estado === 'aprobado' ? ' ✓ aprobado' : ''}` : 'sin aprobar'}</dd>
+                      </dl>
+                      ) : (
                       <dl>
                         <dt>Neto + envío</dt>
                         <dd>
@@ -504,6 +552,7 @@ export default function CompraDetalle() {
                         <dt>Precio final</dt>
                         <dd>{l.precio_venta_final_cent != null ? `${rd(l.precio_venta_final_cent)}${l.precio_estado === 'aprobado' ? ' ✓ aprobado' : ''}` : 'sin aprobar'}</dd>
                       </dl>
+                      )}
                     </li>
                   ) : null,
                 )}
@@ -539,7 +588,7 @@ export default function CompraDetalle() {
                     {cab.metodo_prorrateo === 'manual' && <th className="num">Envío línea RD$</th>}
                     <th className="num">Neto unit.</th>
                     <th className="num">Envío unit.</th>
-                    <th className="num" title="Costo neto + envío. No incluye empaque">Costo unit. (sin empaque)</th>
+                    <th className="num" title={c.formula_precio === 2 ? 'Solo costo neto: sin envío ni empaque' : 'Costo neto + envío. No incluye empaque'}>{c.formula_precio === 2 ? 'Costo unit. (neto)' : 'Costo unit. (sin empaque)'}</th>
                     <th className="num">Sugerido</th>
                     <th className="num">Precio final aprobado</th>
                     {editable && <th></th>}

@@ -6,6 +6,7 @@ import { ErrorUsuario } from '../servicios/documentos.js';
 import {
   obtenerCompra, lineasDe, actualizarCabecera, guardarLineas, recalcular, confirmarCompra, aprobarPrecios,
   anularCompra, buscarDuplicados, crearCompra, reglaDeProveedor,
+  usarFormulaVigente,
 } from '../servicios/compras.js';
 import { recibirFactura, extraerEnCompra } from '../servicios/facturas.js';
 import { extraccionConfigurada } from '../servicios/extraccion.js';
@@ -196,6 +197,13 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
   app.post('/api/compras/:id/recalcular', async (req) => {
     const id = Number((req.params as { id: string }).id);
     return detalleCompra(ctx, id, true);
+  });
+
+  /** Aplica la fórmula vigente a un borrador anterior, solo a pedido de la propietaria. */
+  app.post('/api/compras/:id/formula-vigente', async (req) => {
+    const id = Number((req.params as { id: string }).id);
+    usarFormulaVigente(ctx.db, id, usuarioId(req));
+    return { ...detalleCompra(ctx, id), mensaje: 'Esta compra usa ahora la fórmula vigente. Los precios finales no cambiaron.' };
   });
 
   app.post('/api/compras/:id/confirmar', async (req) => {

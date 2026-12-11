@@ -61,6 +61,8 @@ export interface CabeceraEntrada {
   impuesto_venta_pct?: string | null;
   /** Verdadero en compras creadas con la regla nueva: el empaque no forma parte del costo. */
   empaque_separado?: boolean;
+  /** 2 = fórmula vigente: costo = solo neto; envío y empaque aparte, sumados al precio sugerido. */
+  formula_precio?: number | null;
 }
 
 /** ¿La factura tiene sus propios valores de precio? Vacío ≠ cero: cero cuenta como valor. */
@@ -108,6 +110,8 @@ export interface DesglosePrecio {
   impuesto_cent: number;
   empaque_cent: number;
   sugerido_cent: number;
+  /** 1: base = (neto + envío) × 2. 2: base = neto × 2 y el envío se suma aparte. */
+  formula: 1 | 2;
 }
 
 /**
@@ -116,11 +120,12 @@ export interface DesglosePrecio {
  *   Precio sugerido = Base + Base × % tarjeta + Base × % impuesto + empaque por unidad
  * Ambos porcentajes sobre la misma base. Sin redondeo comercial: solo al centavo.
  */
-export function precioSugeridoFactura(e: { neto_cent: number; envio_unitario_cent: number; tarjeta_pct: Dec; impuesto_pct: Dec; empaque_cent: number }): { cent: number; desglose: DesglosePrecio; traza: string[] } {
-  const base = new D(e.neto_cent + e.envio_unitario_cent).mul(2);
+export function precioSugeridoFactura(e: { neto_cent: number; envio_unitario_cent: number; tarjeta_pct: Dec; impuesto_pct: Dec; empaque_cent: number; formula?: 1 | 2 }): { cent: number; desglose: DesglosePrecio; traza: string[] } {
+  const formula = e.formula ?? 1;
+  const base = new D(formula === 2 ? e.neto_cent : e.neto_cent + e.envio_unitario_cent).mul(2);
   const tarjeta = base.mul(e.tarjeta_pct).div(100);
   const impuesto = base.mul(e.impuesto_pct).div(100);
-  const total = base.add(tarjeta).add(impuesto).add(e.empaque_cent);
+  const total = base.add(formula === 2 ? e.envio_unitario_cent : 0).add(tarjeta).add(impuesto).add(e.empaque_cent);
   const c = (x: Dec) => x.toDecimalPlaces(0, D.ROUND_HALF_UP).toNumber();
   const desglose: DesglosePrecio = {
     neto_cent: e.neto_cent,
@@ -132,7 +137,21 @@ export function precioSugeridoFactura(e: { neto_cent: number; envio_unitario_cen
     impuesto_cent: c(impuesto),
     empaque_cent: e.empaque_cent,
     sugerido_cent: c(total),
+    formula,
   };
+  if (formula === 2)
+    return {
+      cent: desglose.sugerido_cent,
+      desglose,
+      traza: [
+        `Base = neto ${formatoRD(e.neto_cent)} × 2 = ${formatoRD(desglose.base_cent)}`,
+        `+ envío por unidad ${formatoRD(e.envio_unitario_cent)}`,
+        `+ empaque ${formatoRD(e.empaque_cent)}`,
+        `+ impuesto ${desglose.impuesto_pct} % de la base = ${formatoRD(desglose.impuesto_cent)}`,
+        `+ tarjeta ${desglose.tarjeta_pct} % de la base = ${formatoRD(desglose.tarjeta_cent)}`,
+        `Precio sugerido = ${formatoRD(desglose.sugerido_cent)} (sin redondear)`,
+      ],
+    };
   const traza = [
     `Base = (neto ${formatoRD(e.neto_cent)} + envío ${formatoRD(e.envio_unitario_cent)}) × 2 = ${formatoRD(desglose.base_cent)}`,
     `+ tarjeta ${desglose.tarjeta_pct} % de la base = ${formatoRD(desglose.tarjeta_cent)}`,
@@ -392,14 +411,18 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     r.ajuste_redondeo_cent = ajusteEnv + ajusteOtros;
     // Regla nueva (compras creadas desde el cambio): el empaque no forma parte del costo, solo del precio sugerido.
     // Compras anteriores conservan su criterio: empaque dentro del costo.
-    const empaqueEnCosto = cab.empaque_separado ? 0 : empaqueUnit;
-    const total = netoUnitCent + envUnit + r.otros_costos_unitarios_cent + empaqueEnCosto + impUnit;
+    // Fórmula 2 (compras nuevas): el costo del producto es solo el costo neto de compra (más el impuesto de compra si se agrega);
+    // envío, otros cargos y empaque se guardan aparte y no aumentan el costo del inventario.
+    const f2 = cab.formula_precio === 2;
+    const empaqueEnCosto = cab.empaque_separado || f2 ? 0 : empaqueUnit;
+    const total = f2 ? netoUnitCent + impUnit : netoUnitCent + envUnit + r.otros_costos_unitarios_cent + empaqueEnCosto + impUnit;
     r.costo_unitario_total_cent = total;
-    r.traza.push(cab.empaque_separado ? `Costo unitario del producto = ${formatoRD(total)} (sin empaque)` : `Costo total unitario = ${formatoRD(total)}${empaqueEnCosto ? ' (incluye empaque: compra anterior al cambio, conserva su criterio)' : ''}`);
+    if (f2) r.traza.push(`Costo unitario del producto = ${formatoRD(total)} (solo costo neto${impUnit ? ' + impuesto de compra' : ''}; envío y empaque aparte)`);
+    else r.traza.push(cab.empaque_separado ? `Costo unitario del producto = ${formatoRD(total)} (sin empaque)` : `Costo total unitario = ${formatoRD(total)}${empaqueEnCosto ? ' (incluye empaque: compra anterior al cambio, conserva su criterio)' : ''}`);
 
     // Precio sugerido. Nunca sustituye al precio aprobado ni se redondea solo.
     if (porFactura) {
-      const p = precioSugeridoFactura({ neto_cent: netoUnitCent, envio_unitario_cent: envUnit, tarjeta_pct: tarjetaFact, impuesto_pct: impuestoFact, empaque_cent: empaqueUnit });
+      const p = precioSugeridoFactura({ neto_cent: netoUnitCent, envio_unitario_cent: envUnit, tarjeta_pct: tarjetaFact, impuesto_pct: impuestoFact, empaque_cent: empaqueUnit, formula: f2 ? 2 : 1 });
       r.precio_sugerido_cent = p.cent;
       r.desglose_precio = p.desglose;
       r.traza.push(...p.traza);

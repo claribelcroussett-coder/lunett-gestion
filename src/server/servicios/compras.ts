@@ -30,6 +30,7 @@ export interface Compra {
   tarjeta_pct: string | null;
   impuesto_venta_pct: string | null;
   empaque_separado: number | null;
+  formula_precio: number | null;
   documento_original: string | null;
   huella_archivo: string | null;
   estado_compra: 'borrador' | 'en_revision' | 'confirmada' | 'referencia_historica' | 'anulada';
@@ -178,8 +179,8 @@ export interface DatosCabecera {
 export function crearCompra(db: DB, datos: DatosCabecera & { origen: Compra['origen']; documento_original?: string | null; huella_archivo?: string | null; extraccion_estado?: string }, usuarioId: number | null): number {
   const r = db
     .prepare(
-      `INSERT INTO compras (proveedor, proveedor_id, numero_factura, fecha_compra, moneda, origen, documento_original, huella_archivo, extraccion_estado, estado_compra, empaque_separado)
-       VALUES (?,?,?,?,?,?,?,?,?, 'borrador', 1)`,
+      `INSERT INTO compras (proveedor, proveedor_id, numero_factura, fecha_compra, moneda, origen, documento_original, huella_archivo, extraccion_estado, estado_compra, empaque_separado, formula_precio)
+       VALUES (?,?,?,?,?,?,?,?,?, 'borrador', 1, 2)`,
     )
     .run(
       datos.proveedor ?? null,
@@ -359,6 +360,8 @@ function cabeceraEntrada(c: Compra): CabeceraEntrada {
     impuesto_venta_pct: c.impuesto_venta_pct,
     // Compras creadas antes del cambio (valor vacío) conservan el criterio anterior: empaque dentro del costo.
     empaque_separado: c.empaque_separado === 1,
+    // Compras nuevas (2): costo = solo neto; envío y empaque aparte. Las anteriores conservan su fórmula.
+    formula_precio: c.formula_precio,
   };
 }
 
@@ -455,7 +458,7 @@ export function confirmarCompra(db: DB, id: number, opciones: { aceptarDiferenci
 export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: number; precio_venta_final_cent: number | null }[], usuarioId: number | null) {
   const c = obtenerCompra(db, id);
   if (c.estado_compra === 'anulada') throw new ErrorUsuario('La compra está anulada.', 409);
-  const cambios: { codigo: string | null; antes: number | null; despues: number | null; costo?: number | null; empaque?: number | null; sugerido?: number | null }[] = [];
+  const cambios: { codigo: string | null; antes: number | null; despues: number | null; costo?: number | null; empaque?: number | null; envio?: number | null; sugerido?: number | null }[] = [];
   db.transaction(() => {
     for (const p of precios) {
       const l = db.prepare('SELECT * FROM lineas_compra WHERE id_linea_compra = ? AND id_compra = ?').get(p.id_linea_compra, id) as Linea | undefined;
@@ -470,7 +473,7 @@ export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: n
         p.precio_venta_final_cent === null ? null : ahora(),
         p.id_linea_compra,
       );
-      cambios.push({ codigo: l.codigo_producto, antes: l.precio_venta_final_cent, despues: p.precio_venta_final_cent, costo: l.costo_unitario_total_cent, empaque: l.empaque_unitario_cent, sugerido: l.precio_sugerido_cent });
+      cambios.push({ codigo: l.codigo_producto, antes: l.precio_venta_final_cent, despues: p.precio_venta_final_cent, costo: l.costo_unitario_total_cent, empaque: l.empaque_unitario_cent, envio: l.envio_unitario_cent, sugerido: l.precio_sugerido_cent });
     }
     // El Excel es la fuente oficial del precio: cada precio aprobado aquí queda pendiente de pasar al Excel.
     for (const ch of cambios.filter((x) => x.despues !== null)) {
@@ -481,7 +484,7 @@ export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: n
         entidad: 'compra',
         entidad_id: String(id),
         estado: 'pendiente_manual',
-        vista_previa: { codigo: ch.codigo, precio_anterior_cent: ch.antes, precio_nuevo_cent: ch.despues, proveedor: c.proveedor, factura: c.numero_factura, fecha: c.fecha_compra, costo_unitario_cent: ch.costo ?? null, empaque_cent: ch.empaque ?? null, precio_sugerido_cent: ch.sugerido ?? null },
+        vista_previa: { codigo: ch.codigo, precio_anterior_cent: ch.antes, precio_nuevo_cent: ch.despues, proveedor: c.proveedor, factura: c.numero_factura, fecha: c.fecha_compra, costo_unitario_cent: ch.costo ?? null, empaque_cent: ch.empaque ?? null, envio_unitario_cent: ch.envio ?? null, precio_sugerido_cent: ch.sugerido ?? null },
       });
     }
   })();
@@ -500,4 +503,21 @@ export function anularCompra(db: DB, id: number, motivo: string, usuarioId: numb
   })();
   db.prepare(`UPDATE operaciones_sync SET estado='cancelada', actualizado_en=? WHERE entidad='compra' AND entidad_id=? AND estado IN ('pendiente_manual','requiere_aprobacion','pendiente')`).run(ahora(), String(id));
   auditar(db, usuarioId, 'compra.anular', 'compra', id, { motivo });
+}
+
+/**
+ * Pasa un borrador a la fórmula vigente, solo cuando la propietaria lo pide para ese borrador.
+ * Recalcula costos y sugeridos con los datos ya guardados (sin leer la factura de nuevo) y conserva los precios finales.
+ */
+export function usarFormulaVigente(db: DB, id: number, usuarioId: number | null): ResultadoCalculo {
+  const c = obtenerCompra(db, id);
+  if (!EDITABLE.has(c.estado_compra)) throw new ErrorUsuario('Solo se puede cambiar la fórmula de un borrador. Las compras confirmadas conservan sus costos.', 409);
+  if (c.formula_precio === 2) return recalcular(db, id, false);
+  let res!: ResultadoCalculo;
+  db.transaction(() => {
+    db.prepare('UPDATE compras SET formula_precio = 2, empaque_separado = 1, actualizado_en = ? WHERE id_compra = ?').run(ahora(), id);
+    res = recalcular(db, id, true);
+  })();
+  auditar(db, usuarioId, 'compra.formula_vigente', 'compra', id, { antes: { formula_precio: c.formula_precio, empaque_separado: c.empaque_separado } });
+  return res;
 }

@@ -202,12 +202,17 @@ Cada línea de la compra tiene un botón **Buscar** que abre el buscador de cód
 
 En cada compra, la sección **«Precio sugerido de esta factura»** guarda en esa factura: envío total y su reparto, empaque por unidad, % de tarjeta y % de impuesto (todos aceptan cero). Para cada producto, aunque su código esté pendiente:
 
-- **Base** = (costo unitario neto + envío por unidad repartido) × 2
-- **Precio sugerido** = base + base × % tarjeta + base × % impuesto + empaque por unidad
+- **Costo del producto** = solo el costo neto de compra (más el impuesto de compra únicamente si la factura no lo incluye y se marcó «agregar»)
+- **Base** = costo neto × 2
+- **Precio sugerido** = base + envío por unidad repartido + empaque por unidad + base × % impuesto + base × % tarjeta
+
+Esta es la fórmula vigente: se usa en las compras creadas desde este cambio. El envío y el empaque se guardan aparte y no aumentan el costo del inventario. El envío sí cuenta en el total pagado y en el cuadre de la factura; el empaque no. Los «otros cargos» tampoco entran en el costo ni en el sugerido.
+
+Las compras anteriores conservan la fórmula con la que se registraron (base = (neto + envío) × 2 y costo = neto + envío). Un borrador anterior pasa a la fórmula vigente solo si usted toca «Usar la fórmula vigente en este borrador»: se recalculan sus costos y sugeridos con los datos guardados, sin volver a leer la factura, y los precios finales no cambian. Las compras confirmadas no se pueden cambiar.
 
 Ambos porcentajes van sobre la misma base. No hay redondeo comercial; solo se lleva al centavo. «Guardar y recalcular» actualiza los sugeridos y muestra el desglose por producto, sin volver a leer la factura. Los precios finales aprobados y los escritos sin aprobar se conservan.
 
-**El empaque no es costo del producto.** Costo unitario = costo neto + envío por unidad. El empaque solo se suma al precio sugerido: no aumenta el costo del inventario, el total de la factura ni su cuadre, y no crea gastos (el gasto real se registra aparte). Se muestra por separado en el desglose y en la exportación de precios para el Excel. Lo mismo vale para el «Regalo» del Excel al importar.
+**El empaque no es costo del producto.** El empaque solo se suma al precio sugerido: no aumenta el costo del inventario, el total de la factura ni su cuadre, y no crea gastos (el gasto real se registra aparte). Se muestra por separado en el desglose y en la exportación de precios para el Excel. Lo mismo vale para el «Regalo» del Excel al importar.
 
 Esta regla vale **solo para compras creadas después del cambio**. Las compras confirmadas, las importadas del Excel y los borradores que ya existían conservan su costo tal como se guardó (con el empaque incluido cuando así se registró), también al consultarlos y exportarlos. La aplicación no corrige ni recalcula registros existentes. En un borrador antiguo, el cálculo con la regla vigente solo se guarda si usted toca «Guardar este cálculo» o edita la compra.
 

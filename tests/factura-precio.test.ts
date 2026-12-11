@@ -88,9 +88,9 @@ describe('Factura → borrador → precio → código (sin pasos automáticos)',
     await e.pedir('PATCH', `/api/compras/${id}`, { subtotal_mercancia_cent: 161_000, total_pagado_cent: 167_000 });
     d = (await e.pedir('PUT', `/api/compras/${id}/lineas`, { lineas })).json;
 
-    // Envío RD$60 por cantidad entre 5 unidades = RD$12 por unidad; costo total = neto + envío.
+    // Envío RD$60 por cantidad entre 5 unidades = RD$12 por unidad, guardado aparte; el costo del producto es solo el neto.
     expect(d.lineas.map((l: { envio_unitario_cent: number }) => l.envio_unitario_cent)).toEqual([1200, 1200, 1200]);
-    expect(d.lineas[0].costo_unitario_total_cent).toBe(36_200);
+    expect(d.lineas[0].costo_unitario_total_cent).toBe(35_000);
     // Precio sugerido como el Excel: 350×2 + 100 + 7 % de (700 + 100 + 12) = 856.84. Sin ITBIS (sin confirmar).
     expect(d.lineas[0].precio_sugerido_cent).toBe(85_684);
     expect(d.calculo.avisos.some((a: { codigo: string }) => a.codigo === 'itbis_venta_pendiente')).toBe(true);
@@ -149,25 +149,63 @@ describe('Fórmula de precio escrita en la factura', () => {
     d = (await e.pedir('GET', `/api/compras/${id}`)).json;
     expect(d.compra).toMatchObject({ empaque_unitario_cent: 0, tarjeta_pct: '0', impuesto_venta_pct: '0' });
     expect(d.lineas.map((l: { envio_unitario_cent: number }) => l.envio_unitario_cent)).toEqual([1_300, 1_300]);
-    expect(d.lineas.map((l: { precio_sugerido_cent: number }) => l.precio_sugerido_cent)).toEqual([82_600, 74_800]); // (400+13)×2, (361+13)×2
+    expect(d.lineas.map((l: { precio_sugerido_cent: number }) => l.precio_sugerido_cent)).toEqual([81_300, 73_500]); // 400×2 + 13, 361×2 + 13
     expect(d.lineas[0].codigo_producto).toBeNull();
 
     // Aprobar un precio final ajustado a mano; luego cambiar tarjeta/impuesto/empaque y recalcular.
     await e.pedir('POST', `/api/compras/${id}/precios`, { precios: [{ id_linea_compra: d.lineas[0].id_linea_compra, precio_venta_final_cent: 85_000 }] });
     await e.pedir('PATCH', `/api/compras/${id}`, { empaque_unitario_cent: 2_500, tarjeta_pct: '5', impuesto_venta_pct: '18' });
     d = (await e.pedir('GET', `/api/compras/${id}`)).json;
-    // 826 base → +5 % 41.30 +18 % 148.68 + 25 = 1,040.98
-    expect(d.lineas[0].precio_sugerido_cent).toBe(104_098);
-    expect(d.lineas[0].desglose_precio).toMatchObject({ base_cent: 82_600, tarjeta_cent: 4_130, impuesto_cent: 14_868, empaque_cent: 2_500 });
+    // Base 400 × 2 = 800 → + envío 13 + empaque 25 + impuesto 18 % 144 + tarjeta 5 % 40 = 1,022.00
+    expect(d.lineas[0].precio_sugerido_cent).toBe(102_200);
+    expect(d.lineas[0].desglose_precio).toMatchObject({ formula: 2, base_cent: 80_000, envio_unitario_cent: 1_300, tarjeta_cent: 4_000, impuesto_cent: 14_400, empaque_cent: 2_500 });
     expect(d.lineas[0]).toMatchObject({ precio_venta_final_cent: 85_000, precio_estado: 'aprobado' }); // el aprobado no cambia
     expect(d.lineas[0].empaque_unitario_cent).toBe(2_500); // se guarda aparte, como referencia del precio
-    expect(d.lineas[0].costo_unitario_total_cent).toBe(40_000 + 1_300); // costo = neto + envío, sin empaque
-    // El empaque no altera el total de la factura ni su cuadre.
+    expect(d.lineas[0].costo_unitario_total_cent).toBe(40_000); // costo = solo neto: sin envío ni empaque
+    expect(d.lineas[0].envio_unitario_cent).toBe(1_300); // el envío se guarda aparte
+    // El envío cuenta en el total de la factura; el empaque no altera el total ni su cuadre.
     expect(d.calculo.totales.total_calculado_dop_cent).toBe(20 * 40_000 + 10 * 36_100 + 39_000);
     expect(llamadas).toHaveLength(0); // ningún cálculo llama al servicio de lectura
     // Porcentaje fuera de rango: no se guarda
     const mal = await e.pedir('PATCH', `/api/compras/${id}`, { tarjeta_pct: '-1' });
     expect(mal.status).toBe(400);
   });
-});
 
+  it('fórmula vigente: base = neto × 2; sugerido = base + envío + empaque + % impuesto y % tarjeta sobre la base', async () => {
+    const { precioSugeridoFactura } = await import('../src/server/dominio/costos.js');
+    const p = precioSugeridoFactura({ neto_cent: 38_700, envio_unitario_cent: 1_300, tarjeta_pct: new D(5), impuesto_pct: new D(18), empaque_cent: 2_500, formula: 2 });
+    // 387 × 2 = 774; + 13 + 25 + 139.32 + 38.70 = 990.02
+    expect(p.desglose).toMatchObject({ base_cent: 77_400, impuesto_cent: 13_932, tarjeta_cent: 3_870, sugerido_cent: 99_002 });
+  });
+
+  it('un borrador anterior conserva su fórmula hasta que se pide; al pedirlo cambia solo ese borrador y conserva el precio aprobado', async () => {
+    const llamadas: number[] = [];
+    const e = await crearEntorno({ extractor: async () => { llamadas.push(1); return { estado: 'fallida', error: 'no debe llamarse' }; } });
+    const nueva = async () => {
+      const c = await e.pedir('POST', '/api/compras', { proveedor: 'Medcrystal', moneda: 'DOP', impuesto_tratamiento: 'incluido', fecha_compra: '2026-12-01' });
+      const id = c.json.id_compra ?? c.json.id;
+      await e.pedir('PUT', `/api/compras/${id}/lineas`, { lineas: [{ descripcion_original: 'Aretes', cantidad_comprada: 30, costo_unitario_origen: '387', campos_inciertos: [] }] });
+      await e.pedir('PATCH', `/api/compras/${id}`, { envio_total_cent: 39_000, metodo_prorrateo: 'cantidad', empaque_unitario_cent: 2_500, tarjeta_pct: '5', impuesto_venta_pct: '18' });
+      return id as number;
+    };
+    const a = await nueva();
+    const b = await nueva();
+    // Simula dos borradores creados antes del cambio (fórmula anterior).
+    e.ctx.db.prepare('UPDATE compras SET formula_precio = NULL WHERE id_compra IN (?, ?)').run(a, b);
+    await e.pedir('POST', `/api/compras/${a}/recalcular`);
+    await e.pedir('POST', `/api/compras/${b}/recalcular`);
+    let d = (await e.pedir('GET', `/api/compras/${a}`)).json;
+    expect(d.lineas[0].costo_unitario_total_cent).toBe(40_000); // anterior: neto + envío
+    await e.pedir('POST', `/api/compras/${a}/precios`, { precios: [{ id_linea_compra: d.lineas[0].id_linea_compra, precio_venta_final_cent: 99_500 }] });
+    const otraAntes = e.ctx.db.prepare('SELECT * FROM lineas_compra WHERE id_compra = ?').get(b);
+
+    d = (await e.pedir('POST', `/api/compras/${a}/formula-vigente`)).json;
+    expect(d.compra.formula_precio).toBe(2);
+    expect(d.lineas[0]).toMatchObject({ costo_unitario_total_cent: 38_700, envio_unitario_cent: 1_300, empaque_unitario_cent: 2_500, precio_sugerido_cent: 99_002, precio_venta_final_cent: 99_500, precio_estado: 'aprobado' });
+    expect(d.calculo.totales.total_calculado_dop_cent).toBe(30 * 38_700 + 39_000); // RD$12,000: el envío cuenta, el empaque no
+    // El otro borrador no cambió.
+    expect(e.ctx.db.prepare('SELECT * FROM lineas_compra WHERE id_compra = ?').get(b)).toEqual(otraAntes);
+    expect(e.ctx.db.prepare('SELECT formula_precio FROM compras WHERE id_compra = ?').get(b)).toEqual({ formula_precio: null });
+    expect(llamadas).toHaveLength(0);
+  });
+});
