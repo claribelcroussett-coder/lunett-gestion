@@ -372,7 +372,11 @@ export function clasificarFilas(hojas: Hoja[], mapeo: Mapeo): FilaClasificada[] 
         res.push({ ...base, clasificacion: 'excluida', motivo: 'Subtotal o total', datos: {} });
         continue;
       }
-      const codigo = normalizarCodigo(texto(get('codigo_producto')));
+      // Una fecha en la columna de código (p. ej. una fila de envío o de compra suelta) no es un código Lunett
+      const celCodigo = get('codigo_producto');
+      const codigoEsFecha = typeof celCodigo?.v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(celCodigo.v);
+      if (codigoEsFecha) base.conflictos.push(`La columna de código tiene una fecha (${fechaDMA(String(celCodigo!.v))}): no se usa como código Lunett.`);
+      const codigo = codigoEsFecha ? null : normalizarCodigo(texto(celCodigo));
       const desc = texto(get('descripcion')) || null;
       const numerico = (campo: Campo) => {
         const c = get(campo);

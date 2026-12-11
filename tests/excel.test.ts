@@ -256,6 +256,8 @@ async function libroLunettReal(opciones: { fechaPUR11?: string } = {}) {
   // Bloque sin referencia: la primera fila tiene fecha y las siguientes no
   fila('M05', 'X1', 'Arete gota', 1, 150, 'E#', 150, 50, 450, '15/01/2026', null, 13370);
   fila('M06', 'X2', 'Arete aro', 1, 150, 'E#', 150, 50, 450, null, null);
+  fila(null, '', 'Envío suplidora', 1, 250, 'E#', 250, 0, null, null, null);
+  ws.getCell(`A${ws.rowCount}`).value = new Date('2025-05-03'); // fecha escrita en la columna de código
 
   const co = wb.addWorksheet('ROEL Colombia PLATA');
   co.addRow(['Codigo', 'Codigo Roel', 'Articulo', 'Cantidad', 'Costo unitario cop', 'Desc', 'Costo unitario final', 'Costo Total COP', 'Costo total DOP', 'Costo unitario DOP', 'envio', 'Regalo', 'Precio  unitario FINAL', 'Impuesto 18%', 'Tarjeta 4.95%', 'Precio final', 'Precio total', 'Ganancia', 'Ganancia %', 'Ganancia Total', 'Suplidor']);
@@ -312,10 +314,10 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
     const vp = await e.pedir('PUT', `/api/importaciones/${r.importacion.id}/mapeo`, { mapeo });
     expect(vp.status).toBe(200);
     const v = vp.json.vista_previa;
-    expect(v.compras_agrupadas).toBe(5); // PUR10, PUR11, PUR12, bloque sin PUR, PUR13
+    expect(v.compras_agrupadas).toBe(5); // PUR10, PUR11, PUR12, bloque sin PUR (incluye la fila con fecha en el código), PUR13
     expect(v.compras_con_referencia_im).toBe(4);
     expect(v.fechas.corregidas_dia_mes).toBe(1);
-    expect(v.fechas.heredadas).toBe(1);
+    expect(v.fechas.heredadas).toBe(2);
     expect(v.piezas_compuestas).toBe(1);
     const filas = (await e.pedir('GET', `/api/importaciones/${r.importacion.id}?clasificacion=compra`)).json.filas;
     const f = (n: number, hoja = 'MED CRYSTAL') => filas.find((x: any) => x.fila === n && x.hoja === hoja);
@@ -344,10 +346,11 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
     // Usando la fecha de la fila anterior para las filas sin fecha
     const mapeo2 = mapeoSugerido(r.analisis, { fechas_dudosas: 'aceptar_sugeridas' });
     const vp2 = await e.pedir('PUT', `/api/importaciones/${r.importacion.id}/mapeo`, { mapeo: mapeo2 });
-    expect(vp2.json.vista_previa.fechas.heredadas).toBe(1);
+    expect(vp2.json.vista_previa.fechas.heredadas).toBe(2);
     expect(vp2.json.vista_previa.precios_pendientes.map((p: any) => p.codigo)).not.toContain('M06');
     const ap = await e.pedir('POST', `/api/importaciones/${r.importacion.id}/aplicar`, {});
-    expect(ap.json.resumen).toMatchObject({ compras_nuevas: 5, lineas_nuevas: 9 });
+    expect(ap.json.resumen).toMatchObject({ compras_nuevas: 5, lineas_nuevas: 10 });
+    expect((await e.pedir('GET', '/api/productos/2025-05-03')).status).toBe(404);
     const m01 = (await e.pedir('GET', '/api/productos/M01')).json;
     expect(m01.estado.precio).toMatchObject({ estado: 'vigente', precio_cent: 115_000 });
     const compras = (await e.pedir('GET', '/api/compras')).json;
@@ -360,7 +363,7 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
     const r2 = await importar(e, await libroLunettReal());
     await e.pedir('PUT', `/api/importaciones/${r2.importacion.id}/mapeo`, { mapeo: mapeo2 });
     const ap2 = await e.pedir('POST', `/api/importaciones/${r2.importacion.id}/aplicar`, {});
-    expect(ap2.json.resumen).toMatchObject({ compras_nuevas: 0, lineas_nuevas: 0, lineas_existentes: 9 });
+    expect(ap2.json.resumen).toMatchObject({ compras_nuevas: 0, lineas_nuevas: 0, lineas_existentes: 10 });
   });
 
   it('una fecha corregida en el Excel no crea otra compra y no pisa la fecha guardada', async () => {
