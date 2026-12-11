@@ -22,6 +22,7 @@ Aplicación privada de Lunett Studio para cargar facturas de compra, calcular co
 | Precio vigente: compra confirmada más reciente por fecha y secuencia; sin fecha o empate → «Por revisar» | Operativo |
 | Importador del Excel con vista previa, mapeo por hoja, fórmulas y conflictos | Operativo (subiendo el archivo) |
 | Catálogo, clases (venta / empaque / uso interno), piezas armadas, fotos | Operativo |
+| Existencias propias: inventario inicial (a mano o archivo de Invoice Manager), entradas al confirmar compras, ajustes, historial por código y exportación a Excel | Operativo |
 | Existencias y ventas de Invoice Manager | Operativo por archivos exportados (no tiene API pública) |
 | Carga de productos en Invoice Manager | Genera el archivo con **su plantilla oficial**; cargarlo en Invoice Manager es manual |
 | WhatAlo: leer, vincular, crear, actualizar precios/descripciones/fotos, fijar existencias | Implementado con el SDK oficial; necesita `WHATALO_API_KEY` |
@@ -112,7 +113,7 @@ El respaldo usa la copia en caliente de SQLite (no hace falta detener la aplicac
 3. Primer uso:
    1. **Configuración** → proveedores y sus reglas (sin multiplicador no se sugiere precio).
    2. **Compras y facturas → Importar Excel de inventario**. Revise el mapeo de cada hoja, las fórmulas detectadas y los conflictos, y aplique. Las compras del Excel quedan como **referencias históricas**: no suman inventario.
-   3. **Inventario y ventas** → importe las existencias y ventas exportadas de Invoice Manager (indique la fecha de corte).
+   3. **Inventario y ventas → Inventario inicial** → registre sus existencias a mano o con el archivo exportado de Invoice Manager (indique la fecha de corte), revise la vista previa y aplíquela.
    4. **Conexiones** → configure WhatAlo, lea el catálogo y **vincule** los productos existentes con su código Lunett antes de proponer cambios.
 4. Programe el respaldo diario.
 
@@ -208,7 +209,21 @@ Ambos porcentajes van sobre la misma base. No hay redondeo comercial; solo se ll
 
 **El empaque no es costo del producto.** Costo unitario = costo neto + envío por unidad. El empaque solo se suma al precio sugerido: no aumenta el costo del inventario, el total de la factura ni su cuadre, y no crea gastos (el gasto real se registra aparte). Se muestra por separado en el desglose y en la exportación de precios para el Excel. Lo mismo vale para el «Regalo» del Excel al importar.
 
-Las compras ya confirmadas o importadas que quedaron con el criterio anterior aparecen en **Compras y facturas → «Costos con empaque incluido»**. No se cambian solas: la corrección (restar el empaque del costo por unidad) se hace compra por compra o todas a la vez, con confirmación, y queda en el historial. No toca precios, cantidades ni inventario.
+Esta regla vale **solo para compras creadas después del cambio**. Las compras confirmadas, las importadas del Excel y los borradores que ya existían conservan su costo tal como se guardó (con el empaque incluido cuando así se registró), también al consultarlos y exportarlos. La aplicación no corrige ni recalcula registros existentes. En un borrador antiguo, el cálculo con la regla vigente solo se guarda si usted toca «Guardar este cálculo» o edita la compra.
+
+### Datos existentes y reimportación
+
+Reimportar el Excel **no modifica** registros existentes: solo agrega compras nuevas. Las diferencias de precio, fecha, categoría o material, y las líneas nuevas dentro de una compra ya importada, se muestran como avisos («No se cambió»).
+
+### Inventario
+
+- **Existencias** = inventario inicial + entradas de compras confirmadas + ajustes − anulaciones. Cada movimiento tiene una clave única: confirmar dos veces, reintentar o reimportar no duplica cantidades.
+- **Compras nuevas:** al tocar «Confirmar compra» se suman las cantidades de las líneas con código Lunett. Los borradores no suman. Una línea a la que se asigna el código después suma en ese momento, una vez. Anular una compra confirmada registra el movimiento inverso.
+- **Compras históricas del Excel** y compras confirmadas antes de esta función: no suman existencias.
+- **Inventario inicial:** a mano o desde el archivo exportado de Invoice Manager, con vista previa editable (código, descripción, cantidad). Se marcan para revisión los códigos vacíos, desconocidos o repetidos y las cantidades negativas o no enteras; no se resuelven solos y hay que corregirlos o excluirlos para aplicar. Se guarda la fecha de corte y se pueden marcar las compras que ese archivo ya incluye, para no contarlas dos veces. El mismo archivo no se puede aplicar dos veces.
+- **Historial por código:** inventario inicial, entradas, anulaciones y ajustes con fecha y origen.
+- **Ventas:** todavía no se descuentan de estas existencias. Las ventas importadas de Invoice Manager se muestran aparte.
+- **Exportar inventario a Excel:** todo o filtrado por proveedor y categoría. Hoja «Inventario» (código, descripción, categoría, proveedor, cantidad, costo unitario, precio aprobado) y hoja «Conteo físico» sin costos, con columna vacía para contar. Encabezados repetidos en cada página, fecha de exportación y ajuste al ancho de la hoja. Solo lee datos: no cambia existencias ni usa servicios externos.
 
 Esta fórmula se usa siempre que la factura tenga alguno de esos valores, o cuando el proveedor no tenga regla de precio. Solo si la factura los deja vacíos y el proveedor tiene una regla de precio, se usa esa regla (abajo).
 

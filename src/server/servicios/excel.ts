@@ -831,6 +831,8 @@ export function aplicarImportacion(db: DB, importacionId: number, usuarioId: num
   const resumen = {
     compras_nuevas: 0, compras_existentes: 0, compras_reconocidas_por_contenido: 0, fechas_completadas: 0, conflictos_fecha: [] as string[],
     lineas_nuevas: 0, lineas_existentes: 0, precios_actualizados: 0, conflictos_precio: [] as string[], productos_nuevos: 0, ventas: 0, gastos: 0, componentes: 0,
+    // Reimportar nunca modifica registros existentes: las diferencias solo se informan.
+    lineas_no_agregadas: [] as string[], diferencias_producto: [] as string[],
   };
 
   db.transaction(() => {
@@ -850,6 +852,8 @@ export function aplicarImportacion(db: DB, importacionId: number, usuarioId: num
       const fechaGrupo = items.map((i) => i.d.fecha as string | null).find(Boolean) ?? null;
       const hayFechasDistintas = new Set(items.map((i) => i.d.fecha).filter(Boolean)).size > 1;
       let comp = db.prepare('SELECT id_compra, fecha_compra, origen_ref FROM compras WHERE origen_ref = ?').get(refCompra) as { id_compra: number; fecha_compra: string | null; origen_ref: string } | undefined;
+      let porContenido = false;
+      let esNueva = false;
       if (!comp && !d0.referencia_im) {
         // ¿Ya existe con otra clave (fecha o proveedor corregidos en el Excel)? Se reconoce por el contenido de sus líneas.
         const nuevas = firma(items.map((i) => ({ codigo: i.d.codigo_producto, cantidad: i.d.cantidad, costo: i.d.costo_unitario ?? (i.d.costo_neto_cent != null ? String(i.d.costo_neto_cent / 100) : null) })));
@@ -862,8 +866,9 @@ export function aplicarImportacion(db: DB, importacionId: number, usuarioId: num
           if (usadas.has(c.origen_ref)) continue;
           const ls = db.prepare('SELECT codigo_producto codigo, cantidad_comprada cantidad, costo_origen_excel costo FROM lineas_compra WHERE id_compra = ?').all(c.id_compra) as { codigo: string | null; cantidad: number | null; costo: string | null }[];
           if (firma(ls) === nuevas) {
-            db.prepare('UPDATE compras SET origen_ref = ? WHERE id_compra = ?').run(refCompra, c.id_compra);
-            comp = { ...c, origen_ref: refCompra };
+            // Se reconoce por contenido sin modificar la compra existente.
+            comp = c;
+            porContenido = true;
             resumen.compras_reconocidas_por_contenido++;
             break;
           }
@@ -880,33 +885,46 @@ export function aplicarImportacion(db: DB, importacionId: number, usuarioId: num
           .run(d0.proveedor, asegurarProveedor(db, d0.proveedor), d0.numero_factura, fechaGrupo, d0.secuencia ?? null, refCompra, d0.referencia_im ?? null, notas.join(' '), ahora());
         comp = { id_compra: Number(r.lastInsertRowid), fecha_compra: fechaGrupo, origen_ref: refCompra };
         resumen.compras_nuevas++;
+        esNueva = true;
       } else {
         resumen.compras_existentes++;
         if (!comp.fecha_compra && fechaGrupo) {
-          db.prepare('UPDATE compras SET fecha_compra = ? WHERE id_compra = ?').run(fechaGrupo, comp.id_compra);
-          resumen.fechas_completadas++;
+          resumen.conflictos_fecha.push(`${d0.referencia_im ?? d0.proveedor} (hoja ${items[0].f.hoja}): la compra no tiene fecha y el Excel dice ${fechaDMA(fechaGrupo)}. No se cambió: corríjala en la compra si lo desea.`);
         } else if (comp.fecha_compra && fechaGrupo && comp.fecha_compra !== fechaGrupo) {
           resumen.conflictos_fecha.push(`${d0.referencia_im ?? d0.proveedor} (hoja ${items[0].f.hoja}): el Excel dice ${fechaDMA(fechaGrupo)} y la compra tiene ${fechaDMA(comp.fecha_compra)}. No se cambió.`);
         }
       }
 
+      const existia = !esNueva;
       const ocurrencias = new Map<string, number>();
       for (const { f, d } of items) {
+        if (existia && porContenido) {
+          // Compra ya importada (reconocida por su contenido): no se toca ninguna de sus líneas.
+          resumen.lineas_existentes++;
+          db.prepare('UPDATE filas_importadas SET entidad_ref = ? WHERE id = ?').run(`compra:${comp.id_compra}`, f.id);
+          continue;
+        }
         const costoRef = d.costo_unitario ?? (d.costo_neto_cent != null ? String(d.costo_neto_cent / 100) : null);
         const baseLinea = `${comp.origen_ref}|${d.codigo_producto ?? d.descripcion}|${d.cantidad}|${costoRef}`;
         const n = (ocurrencias.get(baseLinea) ?? 0) + 1;
         ocurrencias.set(baseLinea, n);
         const refLinea = `${baseLinea}|${n}`;
-        if (d.codigo_producto && !db.prepare('SELECT 1 FROM productos WHERE codigo=?').get(d.codigo_producto)) {
-          asegurarProducto(db, d.codigo_producto, d.descripcion);
-          resumen.productos_nuevos++;
-        }
         const existente = db.prepare('SELECT * FROM lineas_compra WHERE origen_ref = ?').get(refLinea) as
           | { id_linea_compra: number; precio_venta_final_cent: number | null; precio_aprobado_en: string | null }
           | undefined;
         const estadoPrecio = d.precio_venta_final_cent != null ? 'aprobado' : 'pendiente';
-        let ref: string;
+        let ref: string | null;
+        if (!existente && existia) {
+          // Fila nueva dentro de una compra ya importada: no se añade a ese registro existente.
+          resumen.lineas_no_agregadas.push(`${d.codigo_producto ?? d.descripcion ?? 'sin código'} (hoja ${f.hoja}, fila ${f.fila}): pertenece a una compra ya importada (#${comp.id_compra}). No se añadió.`);
+          db.prepare('UPDATE filas_importadas SET entidad_ref = ? WHERE id = ?').run(null, f.id);
+          continue;
+        }
         if (!existente) {
+          if (d.codigo_producto && !db.prepare('SELECT 1 FROM productos WHERE codigo=?').get(d.codigo_producto)) {
+            asegurarProducto(db, d.codigo_producto, d.descripcion);
+            resumen.productos_nuevos++;
+          }
           // Moneda de la compra = DOP. En hojas en otra moneda, el costo de origen guardado es el DOP del Excel
           // (el valor en la moneda original queda en la traza) para no confundir monedas.
           const dop = d.moneda_origen === 'DOP' || !d.moneda_origen;
@@ -929,14 +947,10 @@ export function aplicarImportacion(db: DB, importacionId: number, usuarioId: num
         } else {
           ref = `linea:${existente.id_linea_compra}`;
           resumen.lineas_existentes++;
-          db.prepare('UPDATE lineas_compra SET origen_fila=?, origen_archivo=? WHERE id_linea_compra=?').run(f.fila, f.archivo, existente.id_linea_compra);
           if (d.precio_venta_final_cent != null && d.precio_venta_final_cent !== existente.precio_venta_final_cent) {
-            if (existente.precio_aprobado_en) {
-              resumen.conflictos_precio.push(`${d.codigo_producto ?? d.descripcion} (hoja ${f.hoja}, fila ${f.fila}): el Excel dice ${d.precio_venta_final_cent / 100} y en la aplicación se aprobó ${existente.precio_venta_final_cent! / 100} el ${fechaDMA(existente.precio_aprobado_en)}. No se sobrescribió.`);
-            } else {
-              db.prepare(`UPDATE lineas_compra SET precio_venta_final_cent=?, precio_estado='aprobado' WHERE id_linea_compra=?`).run(d.precio_venta_final_cent, existente.id_linea_compra);
-              resumen.precios_actualizados++;
-            }
+            resumen.conflictos_precio.push(
+              `${d.codigo_producto ?? d.descripcion} (hoja ${f.hoja}, fila ${f.fila}): el Excel dice ${d.precio_venta_final_cent / 100} y la aplicación tiene ${existente.precio_venta_final_cent != null ? existente.precio_venta_final_cent / 100 : 'sin precio'}${existente.precio_aprobado_en ? ` (aprobado el ${fechaDMA(existente.precio_aprobado_en)})` : ''}. No se cambió.`,
+            );
           }
         }
         db.prepare('UPDATE filas_importadas SET entidad_ref = ? WHERE id = ?').run(ref, f.id);
@@ -954,8 +968,9 @@ export function aplicarImportacion(db: DB, importacionId: number, usuarioId: num
           asegurarProducto(db, d.codigo_producto, d.descripcion);
           resumen.productos_nuevos++;
         }
-        // Solo completa campos vacíos: nunca pisa lo editado en la aplicación.
-        db.prepare('UPDATE productos SET categoria = coalesce(categoria, ?), material = coalesce(material, ?) WHERE codigo = ?').run(d.categoria, d.material, d.codigo_producto);
+        // Nunca modifica una ficha existente: las diferencias solo se informan.
+        if (existe && ((d.categoria && d.categoria !== existe.categoria) || (d.material && d.material !== existe.material)))
+          resumen.diferencias_producto.push(`${d.codigo_producto} (hoja ${f.hoja}, fila ${f.fila}): el Excel indica ${[d.categoria && `categoría «${d.categoria}»`, d.material && `material «${d.material}»`].filter(Boolean).join(' y ')}. No se cambió la ficha.`);
         ref = `producto:${d.codigo_producto}`;
       } else if (f.clasificacion === 'venta') {
         const docVenta = d.documento ?? `excel:${f.hoja}`;

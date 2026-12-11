@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, enlaceDocumento, subir } from '../api';
+import ExistenciasLunett from '../componentes/ExistenciasLunett';
 import { Cabecera, Cargando, fecha, fechaHora, rd, useAccion, useDatos } from '../util';
 
 interface Plantilla {
@@ -34,9 +35,9 @@ export default function Inventario() {
 
   return (
     <>
-      <Cabecera ojo="Invoice Manager" titulo="Inventario y ventas">
+      <Cabecera ojo="Existencias y ventas" titulo="Inventario y ventas">
         <button disabled={ocupado} onClick={() => exist.current?.click()}>
-          Importar existencias
+          Comparar existencias de IM
         </button>
         <button disabled={ocupado} onClick={() => ventas.current?.click()}>
           Importar ventas
@@ -44,8 +45,10 @@ export default function Inventario() {
         <input ref={exist} type="file" hidden accept=".xlsx,.csv" onChange={(e) => subirIM('im_existencias', e.target.files?.[0])} />
         <input ref={ventas} type="file" hidden accept=".xlsx,.csv" onChange={(e) => subirIM('im_ventas', e.target.files?.[0])} />
       </Cabecera>
+      <ExistenciasLunett />
+      <h2 style={{ marginTop: 28 }}>Datos traídos de Invoice Manager (consulta)</h2>
       <div className="aviso info">
-        Simple Invoice Manager no ofrece una API pública: las existencias y ventas se traen con los archivos que exporta la aplicación. Invoice Manager es la fuente del inventario y de las ventas; las cantidades compradas del Excel no se usan como existencias.
+        Esta sección solo muestra lo que contenía cada archivo importado; no cambia las existencias de Lunett Gestión. Para fijar su inventario use «Inventario inicial». Simple Invoice Manager no ofrece una API pública: las existencias y ventas se traen con los archivos que exporta la aplicación. Invoice Manager es la fuente del inventario y de las ventas; las cantidades compradas del Excel no se usan como existencias.
       </div>
 
       {!datos ? (
@@ -53,7 +56,7 @@ export default function Inventario() {
       ) : (
         <div className="rejilla k2">
           <div className="tarjeta">
-            <h2>Existencias</h2>
+            <h2>Existencias según el último archivo</h2>
             {datos.corte ? (
               <p>
                 Al <strong>{fechaHora(datos.corte.fecha_corte)}</strong> <small className="tenue">({datos.corte.archivo_nombre})</small>

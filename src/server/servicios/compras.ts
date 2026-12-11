@@ -6,6 +6,7 @@ import { ErrorUsuario } from './documentos.js';
 import { asegurarProducto } from './productos.js';
 import { claveProveedor } from './codigos.js';
 import { registrarOperacion } from './sync.js';
+import { registrarEntradasCompra, revertirEntradasCompra, entradaDeLinea } from './inventario.js';
 
 export interface Compra {
   id_compra: number;
@@ -28,6 +29,7 @@ export interface Compra {
   empaque_unitario_cent: number | null;
   tarjeta_pct: string | null;
   impuesto_venta_pct: string | null;
+  empaque_separado: number | null;
   documento_original: string | null;
   huella_archivo: string | null;
   estado_compra: 'borrador' | 'en_revision' | 'confirmada' | 'referencia_historica' | 'anulada';
@@ -176,8 +178,8 @@ export interface DatosCabecera {
 export function crearCompra(db: DB, datos: DatosCabecera & { origen: Compra['origen']; documento_original?: string | null; huella_archivo?: string | null; extraccion_estado?: string }, usuarioId: number | null): number {
   const r = db
     .prepare(
-      `INSERT INTO compras (proveedor, proveedor_id, numero_factura, fecha_compra, moneda, origen, documento_original, huella_archivo, extraccion_estado, estado_compra)
-       VALUES (?,?,?,?,?,?,?,?,?, 'borrador')`,
+      `INSERT INTO compras (proveedor, proveedor_id, numero_factura, fecha_compra, moneda, origen, documento_original, huella_archivo, extraccion_estado, estado_compra, empaque_separado)
+       VALUES (?,?,?,?,?,?,?,?,?, 'borrador', 1)`,
     )
     .run(
       datos.proveedor ?? null,
@@ -270,6 +272,10 @@ export function guardarLineas(db: DB, id: number, lineas: DatosLinea[], usuarioI
         const cod = normalizarCodigo(l.codigo_producto);
         const act = actuales.find((a) => a.id_linea_compra === l.id_linea_compra)!;
         const categoria = l.categoria_propuesta !== undefined ? l.categoria_propuesta?.trim() || null : act.categoria_propuesta;
+        // Una línea que ya sumó inventario no puede cambiar de código: se corrige con un ajuste.
+        const entrada = entradaDeLinea(db, act.id_linea_compra);
+        if (entrada && cod !== entrada.producto_codigo)
+          throw new ErrorUsuario(`La línea ${act.descripcion_original ?? act.id_linea_compra} ya sumó ${entrada.cantidad} al inventario de ${entrada.producto_codigo}: no se puede cambiar su código. Registre un ajuste de inventario si hace falta.`, 409);
         // Solo crea la ficha si el código es nuevo; una ficha existente nunca se modifica.
         if (cod) asegurarProducto(db, cod, l.descripcion_original ?? act.descripcion_original, categoria);
         db.prepare(
@@ -284,6 +290,8 @@ export function guardarLineas(db: DB, id: number, lineas: DatosLinea[], usuarioI
         );
       }
     })();
+    // Un código asignado después de confirmar suma su línea al inventario (una sola vez).
+    if (c.estado_compra === 'confirmada') db.transaction(() => registrarEntradasCompra(db, id, usuarioId))();
     auditar(db, usuarioId, 'compra.asignar_codigos', 'compra', id);
     return;
   }
@@ -349,11 +357,17 @@ function cabeceraEntrada(c: Compra): CabeceraEntrada {
     empaque_unitario_cent: c.empaque_unitario_cent,
     tarjeta_pct: c.tarjeta_pct,
     impuesto_venta_pct: c.impuesto_venta_pct,
+    // Compras creadas antes del cambio (valor vacío) conservan el criterio anterior: empaque dentro del costo.
+    empaque_separado: c.empaque_separado === 1,
   };
 }
 
-/** Recalcula costos con trazabilidad y los guarda (solo compras no confirmadas). */
-export function recalcular(db: DB, id: number): ResultadoCalculo {
+/**
+ * Recalcula costos con trazabilidad. Solo guarda cuando `persistir` es verdadero, es decir, cuando la propietaria
+ * guarda cambios, vuelve a leer la factura o confirma. Consultar una compra nunca modifica sus registros.
+ * Las compras confirmadas quedan congeladas siempre.
+ */
+export function recalcular(db: DB, id: number, persistir = false): ResultadoCalculo {
   const c = obtenerCompra(db, id);
   const lineas = lineasDe(db, id);
   const regla = reglaDeProveedor(db, c.proveedor);
@@ -373,7 +387,7 @@ export function recalcular(db: DB, id: number): ResultadoCalculo {
     if (!l.codigo_producto && !l.codigo_pendiente_motivo)
       res.avisos.push({ tipo: 'alerta', codigo: 'sin_codigo', linea: i, mensaje: 'Sin código Lunett: búsquelo con «Buscar código» o déjelo pendiente.' });
   });
-  if (!EDITABLE.has(c.estado_compra)) return res; // los costos de una compra confirmada quedan congelados
+  if (!persistir || !EDITABLE.has(c.estado_compra)) return res; // consulta, o compra confirmada: no se guarda nada
   db.transaction(() => {
     res.lineas.forEach((r, i) => {
       db.prepare(
@@ -403,7 +417,7 @@ export function confirmarCompra(db: DB, id: number, opciones: { aceptarDiferenci
   const c = obtenerCompra(db, id);
   if (c.estado_compra === 'confirmada') return { ya_confirmada: true, id_compra: id }; // idempotente
   if (!EDITABLE.has(c.estado_compra)) throw new ErrorUsuario(`No se puede confirmar una compra en estado ${c.estado_compra}.`, 409);
-  const res = recalcular(db, id);
+  const res = recalcular(db, id, true);
   const bloqueos = res.avisos.filter((a) => a.tipo === 'bloqueo' && !(a.codigo === 'total_no_cuadra' && opciones.aceptarDiferencia));
   // Confirmar exige revisión: un dato marcado como dudoso (lectura automática o transcripción) debe corregirse o darse por revisado.
   lineasDe(db, id).forEach((l, i) => {
@@ -417,6 +431,8 @@ export function confirmarCompra(db: DB, id: number, opciones: { aceptarDiferenci
   db.transaction(() => {
     for (const l of lineas) if (l.codigo_producto) asegurarProducto(db, l.codigo_producto, l.descripcion_original, l.categoria_propuesta);
     db.prepare(`UPDATE compras SET estado_compra='confirmada', confirmada_en=?, actualizado_en=? WHERE id_compra=?`).run(ahora(), ahora(), id);
+    // Las existencias aumentan al confirmar (una sola vez por línea con código Lunett y cantidad).
+    registrarEntradasCompra(db, id, usuarioId);
     // Registro de la compra en Invoice Manager: no hay API; queda como paso manual con los datos listos.
     registrarOperacion(db, {
       clave: `invoice_manager:registrar_compra:${id}`,
@@ -477,7 +493,11 @@ export function anularCompra(db: DB, id: number, motivo: string, usuarioId: numb
   const c = obtenerCompra(db, id);
   if (c.estado_compra === 'anulada') return;
   if (c.estado_compra === 'referencia_historica') throw new ErrorUsuario('Las compras históricas importadas no se anulan aquí; corrija el Excel y vuelva a importar.', 409);
-  db.prepare(`UPDATE compras SET estado_compra='anulada', notas = trim(coalesce(notas,'') || ' [Anulada: ' || ? || ']'), actualizado_en=? WHERE id_compra=?`).run(motivo, ahora(), id);
+  db.transaction(() => {
+    db.prepare(`UPDATE compras SET estado_compra='anulada', notas = trim(coalesce(notas,'') || ' [Anulada: ' || ? || ']'), actualizado_en=? WHERE id_compra=?`).run(motivo, ahora(), id);
+    // Si la compra había sumado inventario, se registra el movimiento inverso.
+    revertirEntradasCompra(db, id, motivo, usuarioId);
+  })();
   db.prepare(`UPDATE operaciones_sync SET estado='cancelada', actualizado_en=? WHERE entidad='compra' AND entidad_id=? AND estado IN ('pendiente_manual','requiere_aprobacion','pendiente')`).run(ahora(), String(id));
   auditar(db, usuarioId, 'compra.anular', 'compra', id, { motivo });
 }

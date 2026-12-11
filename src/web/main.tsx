@@ -14,6 +14,7 @@ import ProductoDetalle from './paginas/ProductoDetalle';
 import Fotos from './paginas/Fotos';
 import Componentes from './paginas/Componentes';
 import Inventario from './paginas/Inventario';
+import InventarioInicial from './paginas/InventarioInicial';
 import Conexiones from './paginas/Conexiones';
 import Configuracion from './paginas/Configuracion';
 
@@ -126,6 +127,7 @@ function Marco({ usuario, alSalir }: { usuario: Usuario; alSalir: () => void }) 
             <Route path="/fotos" element={<Fotos />} />
             <Route path="/componentes" element={<Componentes />} />
             <Route path="/inventario" element={<Inventario />} />
+            <Route path="/inventario/inicial/:id" element={<InventarioInicial />} />
             <Route path="/conexiones" element={<Conexiones />} />
             <Route path="/configuracion" element={<Configuracion />} />
             <Route path="*" element={<div className="vacio">Página no encontrada.</div>} />

@@ -13,6 +13,7 @@ import { Cifrador, FirmadorEnlaces, sanearError, tokenAleatorio } from './servic
 import { crearExtractor, Extractor } from './servicios/extraccion.js';
 import { registrarAuth } from './rutas/auth.js';
 import { registrarRutasCompras } from './rutas/compras.js';
+import { registrarRutasInventario } from './rutas/inventario.js';
 import { registrarRutasCatalogo } from './rutas/catalogo.js';
 import { registrarRutasPanel } from './rutas/panel.js';
 import { registrarRutasImportacion } from './rutas/importaciones.js';
@@ -70,6 +71,7 @@ export async function construirApp(o: OpcionesApp): Promise<{ app: FastifyInstan
   registrarAuth(app, ctx);
   registrarRutasPanel(app, ctx);
   registrarRutasCompras(app, ctx);
+  registrarRutasInventario(app, ctx);
   registrarRutasCatalogo(app, ctx);
   registrarRutasImportacion(app, ctx);
   registrarRutasConexiones(app, ctx);

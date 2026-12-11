@@ -60,6 +60,7 @@ interface Detalle {
   duplicados: { id_compra: number; proveedor: string; numero_factura: string; fecha_compra: string; estado_compra: string; motivo: string }[];
   regla_proveedor: Record<string, any> | null;
   lectura_automatica: boolean;
+  calculo_sin_guardar?: boolean;
   mensaje?: string;
 }
 
@@ -281,6 +282,16 @@ export default function CompraDetalle() {
       </Cabecera>
 
       {d.mensaje && <div className="aviso info">{d.mensaje}</div>}
+      {d.calculo_sin_guardar && (
+        <div className="aviso alerta siguiente-paso">
+          <span>
+            <strong>Cálculo sin guardar.</strong> Los costos y precios sugeridos que ve se calcularon ahora con los datos de esta compra y son distintos de los guardados. Abrir la compra no cambia nada: solo se guardan si usted lo pide.
+          </span>
+          <button disabled={ocupado || sucio} onClick={() => ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/recalcular`), 'Cálculo guardado.').then((r) => r && setDatos(r)).catch(() => {})}>
+            Guardar este cálculo
+          </button>
+        </div>
+      )}
       {c.documento_original && !d.lectura_automatica && editable && (
         <div className="aviso alerta">
           <strong>Lectura automática pendiente de configuración.</strong> Escriba los datos mirando el documento.
@@ -815,6 +826,10 @@ export default function CompraDetalle() {
                   </div>
                 </div>
               )}
+              <p className="tenue" style={{ margin: '8px 0 0' }}>
+                Al confirmar, las cantidades de las líneas con código Lunett se suman a las existencias una sola vez.
+                {lineas.some((l) => !l.codigo_producto) && ' Las líneas sin código no suman hasta que les asigne uno.'}
+              </p>
               <div className="acciones">
                 <button className="primario" disabled={ocupado} onClick={() => confirmar(false)}>
                   Confirmar compra

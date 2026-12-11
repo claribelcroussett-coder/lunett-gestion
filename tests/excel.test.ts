@@ -97,13 +97,15 @@ describe('Importador del Excel', () => {
     expect(ap2.json.resumen.lineas_nuevas).toBe(4);
     expect((await e.pedir('GET', '/api/compras')).json).toHaveLength(3);
 
-    // Nueva versión del archivo con otro precio: no duplica compras; actualiza el precio (el Excel es la fuente oficial)
+    // Nueva versión del archivo con otro precio: no duplica compras ni modifica registros existentes; informa la diferencia
+    const precioAntes = (await e.pedir('GET', '/api/productos/LUN-TP-001')).json.estado.precio.precio_cent;
     const r2 = await importar(e, await libroPrueba(1300));
     await e.pedir('PUT', `/api/importaciones/${r2.importacion.id}/mapeo`, { mapeo });
     const ap3 = await e.pedir('POST', `/api/importaciones/${r2.importacion.id}/aplicar`, {});
-    expect(ap3.json.resumen).toMatchObject({ compras_nuevas: 0, lineas_nuevas: 0, lineas_existentes: 4, precios_actualizados: 1 });
+    expect(ap3.json.resumen).toMatchObject({ compras_nuevas: 0, lineas_nuevas: 0, lineas_existentes: 4, precios_actualizados: 0 });
+    expect(ap3.json.resumen.conflictos_precio).toHaveLength(1);
     expect((await e.pedir('GET', '/api/compras')).json).toHaveLength(3);
-    expect((await e.pedir('GET', '/api/productos/LUN-TP-001')).json.estado.precio.precio_cent).toBe(130_000);
+    expect((await e.pedir('GET', '/api/productos/LUN-TP-001')).json.estado.precio.precio_cent).toBe(precioAntes);
 
     // Si en la aplicación se aprobó otro precio después, una reimportación no lo pisa en silencio
     const compra = (await e.pedir('GET', '/api/compras')).json.find((c: { numero_factura: string }) => c.numero_factura === 'B-7');
@@ -374,13 +376,14 @@ describe('Importador con la estructura real del Excel de Lunett', () => {
     await e.pedir('POST', `/api/importaciones/${r.importacion.id}/aplicar`, {});
     const pur11 = (await e.pedir('GET', '/api/compras')).json.find((c: any) => c.referencia_invoice_manager === 'PUR11');
     expect(pur11.fecha_compra).toBeNull(); // quedó pendiente (hoja configurada para no corregir inversiones)
-    // La usuaria corrige la fecha en el Excel (texto 7/12/2025): la compra PUR11 se reconoce y se completa su fecha
+    // La usuaria corrige la fecha en el Excel (texto 7/12/2025): la compra PUR11 se reconoce, no se duplica y NO se modifica
     const r2 = await importar(e, await libroLunettReal({ fechaPUR11: '2025-12-07' }));
     await e.pedir('PUT', `/api/importaciones/${r2.importacion.id}/mapeo`, { mapeo });
     const ap = await e.pedir('POST', `/api/importaciones/${r2.importacion.id}/aplicar`, {});
-    expect(ap.json.resumen).toMatchObject({ compras_nuevas: 0, fechas_completadas: 1 });
+    expect(ap.json.resumen).toMatchObject({ compras_nuevas: 0, fechas_completadas: 0 });
+    expect(ap.json.resumen.conflictos_fecha.some((t: string) => t.includes('07/12/2025') && t.includes('No se cambió'))).toBe(true);
     expect((await e.pedir('GET', '/api/compras')).json).toHaveLength(5);
-    expect((await e.pedir('GET', `/api/compras/${pur11.id_compra}`)).json.compra.fecha_compra).toBe('2025-12-07');
+    expect((await e.pedir('GET', `/api/compras/${pur11.id_compra}`)).json.compra.fecha_compra).toBeNull();
   });
 });
 

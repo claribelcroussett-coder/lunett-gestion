@@ -171,29 +171,3 @@ describe('Fórmula de precio escrita en la factura', () => {
   });
 });
 
-describe('Empaque fuera del costo en compras ya confirmadas', () => {
-  it('las identifica sin cambiarlas y solo las corrige cuando se pide, sin tocar precios ni inventario', async () => {
-    const e = await crearEntorno({});
-    const db = e.ctx.db;
-    // Compra histórica con el criterio anterior: costo 382.50 + empaque 80 = 462.50, precio aprobado 900.
-    const id = Number(db.prepare(`INSERT INTO compras (proveedor, moneda, origen, estado_compra, fecha_compra) VALUES ('MED CRYSTAL','DOP','excel','referencia_historica','2025-11-22')`).run().lastInsertRowid);
-    db.prepare(`INSERT INTO lineas_compra (id_compra, orden, codigo_producto, descripcion_original, cantidad_comprada, costo_unitario_neto_cent, envio_unitario_cent, empaque_unitario_cent, costo_unitario_total_cent, precio_venta_final_cent, precio_estado)
-                VALUES (?,1,'M01','Aretes',2,38250,0,8000,46250,90000,'aprobado')`).run(id);
-    const antes = await e.pedir('GET', '/api/compras/revision-empaque');
-    expect(antes.json.compras).toMatchObject([{ id_compra: id, lineas: 1, empaque_min_cent: 8000 }]);
-    // Identificar no modifica nada.
-    expect((db.prepare('SELECT costo_unitario_total_cent c FROM lineas_compra WHERE id_compra=?').get(id) as { c: number }).c).toBe(46_250);
-
-    const r = await e.pedir('POST', '/api/compras/revision-empaque/aplicar', { ids: [id] });
-    expect(r.json).toEqual({ compras: 1, lineas: 1 });
-    const l = db.prepare('SELECT * FROM lineas_compra WHERE id_compra=?').get(id) as Record<string, number | string>;
-    expect(l).toMatchObject({ costo_unitario_total_cent: 38_250, empaque_unitario_cent: 8_000, precio_venta_final_cent: 90_000, precio_estado: 'aprobado', cantidad_comprada: 2 });
-    // Repetir no resta dos veces.
-    const otra = await e.pedir('POST', '/api/compras/revision-empaque/aplicar', { ids: [id] });
-    expect(otra.json).toEqual({ compras: 0, lineas: 0 });
-    expect((await e.pedir('GET', '/api/compras/revision-empaque')).json.compras).toHaveLength(0);
-    // No se crea ningún gasto automático.
-    const tablas = (db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%gasto%'`).all() as { name: string }[]).map((t) => t.name);
-    for (const t of tablas) expect((db.prepare(`SELECT COUNT(*) n FROM ${t}`).get() as { n: number }).n).toBe(0);
-  });
-});

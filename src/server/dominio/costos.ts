@@ -59,6 +59,8 @@ export interface CabeceraEntrada {
   empaque_unitario_cent?: number | null;
   tarjeta_pct?: string | null;
   impuesto_venta_pct?: string | null;
+  /** Verdadero en compras creadas con la regla nueva: el empaque no forma parte del costo. */
+  empaque_separado?: boolean;
 }
 
 /** ¿La factura tiene sus propios valores de precio? Vacío ≠ cero: cero cuenta como valor. */
@@ -372,7 +374,7 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     if (otrosLinea || otrosUnitRegla) r.traza.push(`Otros costos: ${formatoRD(otrosUnitRep)} repartidos + ${formatoRD(otrosUnitRegla)} de la regla del proveedor`);
 
     r.empaque_unitario_cent = empaqueUnit;
-    if (empaqueUnit) r.traza.push(`Empaque${porFactura && cab.empaque_unitario_cent != null ? ' (de esta factura)' : ' (regla del proveedor)'}: ${formatoRD(empaqueUnit)} por unidad, solo para el precio de venta (no es costo del producto)`);
+    if (empaqueUnit) r.traza.push(`Empaque${porFactura && cab.empaque_unitario_cent != null ? ' (de esta factura)' : ' (regla del proveedor)'}: ${formatoRD(empaqueUnit)} por unidad${cab.empaque_separado ? ', solo para el precio de venta (no es costo del producto)' : ''}`);
 
     // Impuesto: solo se agrega si se indica expresamente
     let impUnit = 0;
@@ -388,10 +390,12 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     impuestosAgregados += impUnit * cant;
 
     r.ajuste_redondeo_cent = ajusteEnv + ajusteOtros;
-    // El empaque no forma parte del costo del producto: solo se suma al precio sugerido.
-    const total = netoUnitCent + envUnit + r.otros_costos_unitarios_cent + impUnit;
+    // Regla nueva (compras creadas desde el cambio): el empaque no forma parte del costo, solo del precio sugerido.
+    // Compras anteriores conservan su criterio: empaque dentro del costo.
+    const empaqueEnCosto = cab.empaque_separado ? 0 : empaqueUnit;
+    const total = netoUnitCent + envUnit + r.otros_costos_unitarios_cent + empaqueEnCosto + impUnit;
     r.costo_unitario_total_cent = total;
-    r.traza.push(`Costo unitario del producto = ${formatoRD(total)} (sin empaque)`);
+    r.traza.push(cab.empaque_separado ? `Costo unitario del producto = ${formatoRD(total)} (sin empaque)` : `Costo total unitario = ${formatoRD(total)}${empaqueEnCosto ? ' (incluye empaque: compra anterior al cambio, conserva su criterio)' : ''}`);
 
     // Precio sugerido. Nunca sustituye al precio aprobado ni se redondea solo.
     if (porFactura) {

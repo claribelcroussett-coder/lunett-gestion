@@ -10,7 +10,6 @@ import {
 import { recibirFactura, extraerEnCompra } from '../servicios/facturas.js';
 import { extraccionConfigurada } from '../servicios/extraccion.js';
 import { buscarCodigos, secuenciaProveedor, categoriasConocidas } from '../servicios/codigos.js';
-import { comprasConEmpaqueEnCosto, quitarEmpaqueDelCosto } from '../servicios/revisionEmpaque.js';
 
 export async function leerArchivo(req: FastifyRequest): Promise<{ buf: Buffer; nombre: string; campos: Record<string, string> }> {
   const parte = await req.file({ limits: { fileSize: 25 * 1024 * 1024 } });
@@ -72,23 +71,42 @@ const EsquemaLinea = z
   })
   .strict();
 
-function detalleCompra(ctx: Contexto, id: number) {
+/**
+ * Detalle de una compra. Consultar no guarda nada: en un borrador se muestran los costos calculados al momento
+ * (y se avisa si difieren de lo guardado); en una compra confirmada se muestran los valores guardados.
+ */
+function detalleCompra(ctx: Contexto, id: number, persistir = false) {
   const compra = obtenerCompra(ctx.db, id);
-  const calculo = recalcular(ctx.db, id);
+  const calculo = recalcular(ctx.db, id, persistir);
+  const enBorrador = ['borrador', 'en_revision'].includes(compra.estado_compra);
+  let calculoSinGuardar = false;
   return {
     compra: { ...obtenerCompra(ctx.db, id), extraccion_json: undefined },
     extraccion: compra.extraccion_json ? JSON.parse(compra.extraccion_json) : null,
     alertas_extraccion: compra.extraccion_alertas ? JSON.parse(compra.extraccion_alertas) : [],
     lineas: lineasDe(ctx.db, id).map((l, i) => {
-      // Desglose del precio sugerido (fórmula de la factura); solo si coincide con el sugerido guardado.
-      const dg = calculo.lineas[i]?.desglose_precio ?? null;
+      const r = calculo.lineas[i];
+      const vista = { ...l } as typeof l & Record<string, unknown>;
+      if (enBorrador && r) {
+        const nuevos = {
+          costo_unitario_neto_cent: r.costo_unitario_neto_cent, envio_linea_cent: r.envio_linea_cent, envio_unitario_cent: r.envio_unitario_cent,
+          empaque_unitario_cent: r.empaque_unitario_cent, otros_costos_unitarios_cent: r.otros_costos_unitarios_cent, impuesto_unitario_cent: r.impuesto_unitario_cent,
+          costo_unitario_total_cent: r.costo_unitario_total_cent, ajuste_redondeo_cent: r.ajuste_redondeo_cent, precio_sugerido_cent: r.precio_sugerido_cent,
+        };
+        for (const [k, v] of Object.entries(nuevos)) if ((vista as Record<string, unknown>)[k] !== v) calculoSinGuardar = true;
+        Object.assign(vista, nuevos, { calculo_traza: JSON.stringify(r.traza) });
+      }
+      // Desglose del precio sugerido (fórmula de la factura); solo si coincide con el sugerido mostrado.
+      const dg = r?.desglose_precio ?? null;
+      const l2 = vista;
       return {
-        ...l,
-        campos_inciertos: l.campos_inciertos ? JSON.parse(l.campos_inciertos) : [],
-        calculo_traza: l.calculo_traza ? JSON.parse(l.calculo_traza) : [],
-        desglose_precio: dg && dg.sugerido_cent === l.precio_sugerido_cent ? dg : null,
+        ...l2,
+        campos_inciertos: l2.campos_inciertos ? JSON.parse(l2.campos_inciertos as string) : [],
+        calculo_traza: l2.calculo_traza ? JSON.parse(l2.calculo_traza as string) : [],
+        desglose_precio: dg && dg.sugerido_cent === l2.precio_sugerido_cent ? dg : null,
       };
     }),
+    calculo_sin_guardar: calculoSinGuardar && !persistir,
     calculo: { ...calculo, lineas: undefined },
     duplicados: buscarDuplicados(ctx.db, compra),
     regla_proveedor: reglaDeProveedor(ctx.db, compra.proveedor),
@@ -97,14 +115,6 @@ function detalleCompra(ctx: Contexto, id: number) {
 }
 
 export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
-  // Compras ya confirmadas cuyo costo incluye el empaque (criterio anterior): solo se listan.
-  app.get('/api/compras/revision-empaque', async () => ({ compras: comprasConEmpaqueEnCosto(ctx.db) }));
-  // Corrección explícita, compra por compra o varias a la vez, siempre a petición de la propietaria.
-  app.post('/api/compras/revision-empaque/aplicar', async (req) => {
-    const { ids } = z.object({ ids: z.array(z.number().int().positive()).min(1).max(1000) }).strict().parse(req.body);
-    return quitarEmpaqueDelCosto(ctx.db, ids, usuarioId(req));
-  });
-
   app.get('/api/compras', async (req) => {
     const q = z.object({ estado: z.string().optional(), buscar: z.string().optional() }).parse(req.query);
     const cond: string[] = [];
@@ -161,14 +171,14 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
   app.patch('/api/compras/:id', async (req) => {
     const id = Number((req.params as { id: string }).id);
     actualizarCabecera(ctx.db, id, EsquemaCabecera.parse(req.body), usuarioId(req));
-    return detalleCompra(ctx, id);
+    return detalleCompra(ctx, id, true);
   });
 
   app.put('/api/compras/:id/lineas', async (req) => {
     const id = Number((req.params as { id: string }).id);
     const { lineas } = z.object({ lineas: z.array(EsquemaLinea).max(500) }).parse(req.body);
     guardarLineas(ctx.db, id, lineas, usuarioId(req));
-    return detalleCompra(ctx, id);
+    return detalleCompra(ctx, id, true);
   });
 
   app.post('/api/compras/:id/extraer', async (req) => {
@@ -179,7 +189,13 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
     const lecturaId = (ctx.db.prepare('SELECT documento_lectura FROM compras WHERE id_compra = ?').get(id) as { documento_lectura: string | null }).documento_lectura;
     const doc = ctx.almacen.obtener(lecturaId ?? c.documento_original)!;
     const r = await extraerEnCompra(ctx.db, ctx.extractor, id, ctx.almacen.leer(doc), doc.mime, usuarioId(req));
-    return { ...detalleCompra(ctx, id), mensaje: r.mensaje };
+    return { ...detalleCompra(ctx, id, true), mensaje: r.mensaje };
+  });
+
+  /** Guarda el cálculo actual de un borrador, solo cuando la propietaria lo pide. */
+  app.post('/api/compras/:id/recalcular', async (req) => {
+    const id = Number((req.params as { id: string }).id);
+    return detalleCompra(ctx, id, true);
   });
 
   app.post('/api/compras/:id/confirmar', async (req) => {

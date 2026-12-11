@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, subir } from '../api';
-import { RevisionEmpaque } from '../componentes/RevisionEmpaque';
 import { Cabecera, Cargando, Chip, ESTADO_COMPRA, fecha, fechaHora, rd, useAccion, useDatos } from '../util';
 
 interface FilaCompra {
@@ -66,7 +65,6 @@ export default function Compras() {
           }}
         />
       </Cabecera>
-      <RevisionEmpaque alCorregir={recargar} />
 
       <div className="filtros">
         {FILTROS.map(([v, t]) => (
