@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { crearEntorno, Entorno, png, pdf } from './ayuda.js';
-import factura from '../datos-ejemplo/medcrystal-factura.json';
+import factura from './fixtures/compra-prueba-medcrystal.json';
 import type { FacturaExtraida } from '../src/server/servicios/extraccion.js';
 
 const lineasMedcrystal = factura.lineas.map((l) => ({
@@ -33,15 +33,15 @@ describe('Flujo de compra Medcrystal por la API', () => {
       { proveedor: 'Medcrystal', moneda: 'DOP', subtotal_mercancia_cent: 1_161_000, envio_total_cent: 39_000, total_pagado_cent: 1_200_000, metodo_prorrateo: 'cantidad', impuesto_tratamiento: 'incluido', impuesto_pct: '18' },
       lineasMedcrystal,
     );
-    expect(detalle.lineas).toHaveLength(12);
+    expect(detalle.lineas).toHaveLength(factura.lineas.length);
     expect(detalle.lineas.every((l: { envio_unitario_cent: number }) => l.envio_unitario_cent === 1300)).toBe(true);
     expect(detalle.calculo.totales.total_calculado_dop_cent).toBe(1_200_000);
     expect(detalle.calculo.avisos.filter((a: { tipo: string }) => a.tipo === 'bloqueo')).toEqual([]);
     // Fecha, número de factura, códigos y precios quedan pendientes sin impedir la confirmación
     expect(detalle.compra.fecha_compra).toBeNull();
     expect(detalle.compra.numero_factura).toBeNull();
-    // La cantidad dudosa (PBR5-2) queda marcada
-    expect(detalle.lineas.find((l: { codigo_proveedor: string }) => l.codigo_proveedor === 'PBR5-2').campos_inciertos).toContain('cantidad_comprada');
+    // La cantidad dudosa (X-DUDA) queda marcada
+    expect(detalle.lineas.find((l: { codigo_proveedor: string }) => l.codigo_proveedor === 'X-DUDA').campos_inciertos).toContain('cantidad_comprada');
 
     // Confirmar exige revisar el dato dudoso antes
     const c0 = await e.pedir('POST', `/api/compras/${id}/confirmar`, {});
@@ -168,11 +168,11 @@ describe('Lectura automática de facturas', () => {
       proveedor: 'Medcrystal', fecha: null, numero_factura: null, moneda: 'DOP', subtotal: '11610.00', descuento_general: null, impuestos: null,
       impuesto_pct: '18', impuestos_incluidos_en_precios: 'si', envio: null, total: '11610.00',
       lineas: factura.lineas.map((l) => ({
-        referencia: l.codigo_proveedor, descripcion: l.descripcion, cantidad: l.codigo_proveedor === 'PBR5-2' ? null : String(l.cantidad), unidad: null,
-        costo_unitario: l.costo_unitario, descuento_pct: '0', importe_linea: l.importe, campos_inciertos: l.codigo_proveedor === 'PBR5-2' ? ['cantidad'] : [],
+        referencia: l.codigo_proveedor, descripcion: l.descripcion, cantidad: l.codigo_proveedor === 'X-DUDA' ? null : String(l.cantidad), unidad: null,
+        costo_unitario: l.costo_unitario, descuento_pct: '0', importe_linea: l.importe, campos_inciertos: l.codigo_proveedor === 'X-DUDA' ? ['cantidad'] : [],
       })),
       campos_inciertos: ['fecha', 'numero_factura'],
-      observaciones: ['La cantidad de PBR5-2 está tapada por el cursor.'],
+      observaciones: ['La cantidad de X-DUDA está marcada como dudosa.'],
     };
     const e = await crearEntorno({ extractor: async () => ({ estado: 'completada', datos, modelo: 'simulado' }) });
     const r = await e.subir('/api/compras/factura', [{ nombre: 'medcrystal.pdf', datos: pdf('medcrystal') }]);
@@ -180,8 +180,8 @@ describe('Lectura automática de facturas', () => {
     const d = (await e.pedir('GET', `/api/compras/${r.json.id_compra}`)).json;
     expect(d.compra.estado_compra).toBe('en_revision');
     expect(d.compra.impuesto_tratamiento).toBe('incluido');
-    expect(d.lineas).toHaveLength(12);
-    const pbr = d.lineas.find((l: { codigo_proveedor: string }) => l.codigo_proveedor === 'PBR5-2');
+    expect(d.lineas).toHaveLength(factura.lineas.length);
+    const pbr = d.lineas.find((l: { codigo_proveedor: string }) => l.codigo_proveedor === 'X-DUDA');
     expect(pbr.cantidad_comprada).toBeNull();
     expect(pbr.campos_inciertos).toContain('cantidad_comprada');
     expect(d.lineas.every((l: { codigo_producto: string | null }) => l.codigo_producto === null)).toBe(true);

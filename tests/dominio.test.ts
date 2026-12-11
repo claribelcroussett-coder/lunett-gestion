@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { repartirCentavos, D, aDecimal, pesosACentavos, redondeoComercial, formatoRD } from '../src/server/dominio/dinero.js';
 import { calcularCompra, CabeceraEntrada, LineaEntrada } from '../src/server/dominio/costos.js';
 import { seleccionarPrecioVigente, LineaCandidata } from '../src/server/dominio/precios.js';
-import factura from '../datos-ejemplo/medcrystal-factura.json';
+import factura from './fixtures/compra-prueba-medcrystal.json';
 import { creaCiclo, costoCompuesto } from '../src/server/dominio/componentes.js';
 
 const cab = (o: Partial<CabeceraEntrada> = {}): CabeceraEntrada => ({
@@ -26,7 +26,7 @@ describe('Compra de prueba Medcrystal (factura real transcrita)', () => {
   );
 
   it('reparte RD$13 de envío por unidad de compra', () => {
-    expect(r.lineas).toHaveLength(12);
+    expect(r.lineas).toHaveLength(factura.lineas.length);
     expect(r.lineas.every((l) => l.envio_unitario_cent === 1300)).toBe(true);
     expect(r.totales.envio_repartido_cent).toBe(39_000);
   });

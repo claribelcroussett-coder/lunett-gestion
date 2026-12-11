@@ -1,0 +1,54 @@
+{
+  "_nota": "Compra de PRUEBA inventada. Reproduce solo los totales del caso de prueba Medcrystal de la especificación (mercancía RD$11,610, envío RD$390, 30 unidades, total RD$12,000). Las líneas no son de ninguna factura real.",
+  "proveedor": "Medcrystal",
+  "numero_factura": null,
+  "fecha_compra": null,
+  "moneda": "DOP",
+  "subtotal_mercancia": "11610.00",
+  "envio_total": "390.00",
+  "total_pagado": "12000.00",
+  "impuesto_tratamiento": "incluido",
+  "impuesto_pct": "18",
+  "metodo_prorrateo": "cantidad",
+  "lineas": [
+    {
+      "codigo_proveedor": "X-01",
+      "descripcion": "Joyero de prueba",
+      "cantidad": 12,
+      "costo_unitario": "180.00",
+      "importe": "2160.00"
+    },
+    {
+      "codigo_proveedor": "X-02",
+      "descripcion": "Aretes de prueba (par)",
+      "cantidad": 6,
+      "costo_unitario": "500.00",
+      "importe": "3000.00"
+    },
+    {
+      "codigo_proveedor": "X-03",
+      "descripcion": "Collar de prueba",
+      "cantidad": 5,
+      "costo_unitario": "700.00",
+      "importe": "3500.00"
+    },
+    {
+      "codigo_proveedor": "X-04",
+      "descripcion": "Pulsera de prueba",
+      "cantidad": 6,
+      "costo_unitario": "400.00",
+      "importe": "2400.00"
+    },
+    {
+      "codigo_proveedor": "X-DUDA",
+      "descripcion": "Broche de prueba (cantidad dudosa)",
+      "cantidad": 1,
+      "costo_unitario": "550.00",
+      "importe": "550.00",
+      "inciertos": [
+        "cantidad_comprada"
+      ],
+      "_nota": "Cantidad marcada como dudosa a propósito"
+    }
+  ]
+}
