@@ -1,0 +1,12 @@
+node_modules/
+dist/
+datos/
+*.db
+*.db-*
+.env
+.env.*
+!.env.example
+datos-ejemplo/*.jpg
+datos-ejemplo/*.png
+datos-ejemplo/*.pdf
+*.log

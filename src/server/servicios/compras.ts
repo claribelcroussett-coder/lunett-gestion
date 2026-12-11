@@ -1,0 +1,418 @@
+import type { DB } from '../db.js';
+import { ahora, auditar } from '../db.js';
+import { calcularCompra, CabeceraEntrada, LineaEntrada, ReglaProveedor, ResultadoCalculo, MetodoProrrateo, TratamientoImpuesto } from '../dominio/costos.js';
+import { ErrorUsuario } from './documentos.js';
+import { asegurarProducto } from './productos.js';
+import { registrarOperacion } from './sync.js';
+
+export interface Compra {
+  id_compra: number;
+  proveedor: string | null;
+  proveedor_id: number | null;
+  numero_factura: string | null;
+  fecha_compra: string | null;
+  secuencia_compra: number | null;
+  moneda: string;
+  tasa_cambio_dop: string | null;
+  subtotal_mercancia_cent: number | null;
+  descuento_general_cent: number;
+  envio_total_cent: number;
+  otros_cargos_cent: number;
+  impuestos_factura_cent: number | null;
+  total_pagado_cent: number | null;
+  metodo_prorrateo: MetodoProrrateo;
+  impuesto_tratamiento: TratamientoImpuesto;
+  impuesto_pct: string | null;
+  documento_original: string | null;
+  huella_archivo: string | null;
+  estado_compra: 'borrador' | 'en_revision' | 'confirmada' | 'referencia_historica' | 'anulada';
+  origen: 'factura' | 'manual' | 'excel';
+  origen_ref: string | null;
+  extraccion_estado: string;
+  extraccion_json: string | null;
+  extraccion_alertas: string | null;
+  referencia_invoice_manager: string | null;
+  calculo_json: string | null;
+  notas: string | null;
+  confirmada_en: string | null;
+  creado_en: string;
+  actualizado_en: string;
+}
+
+export interface Linea {
+  id_linea_compra: number;
+  id_compra: number;
+  orden: number;
+  codigo_producto: string | null;
+  codigo_proveedor: string | null;
+  descripcion_original: string | null;
+  unidad_compra: string;
+  cantidad_comprada: number | null;
+  costo_unitario_origen: string | null;
+  importe_linea_origen: string | null;
+  descuento_pct: string | null;
+  envio_manual_cent: number | null;
+  costo_unitario_neto_cent: number | null;
+  envio_linea_cent: number | null;
+  envio_unitario_cent: number | null;
+  empaque_unitario_cent: number | null;
+  otros_costos_unitarios_cent: number | null;
+  impuesto_unitario_cent: number | null;
+  costo_unitario_total_cent: number | null;
+  ajuste_redondeo_cent: number | null;
+  precio_sugerido_cent: number | null;
+  precio_venta_final_cent: number | null;
+  precio_estado: 'pendiente' | 'aprobado';
+  precio_aprobado_en: string | null;
+  campos_inciertos: string | null;
+  calculo_traza: string | null;
+  origen_ref: string | null;
+  origen_hoja: string | null;
+  origen_fila: number | null;
+  origen_archivo: string | null;
+}
+
+const EDITABLE = new Set(['borrador', 'en_revision']);
+
+export function obtenerCompra(db: DB, id: number): Compra {
+  const c = db.prepare('SELECT * FROM compras WHERE id_compra = ?').get(id) as Compra | undefined;
+  if (!c) throw new ErrorUsuario('La compra no existe.', 404);
+  return c;
+}
+
+export function lineasDe(db: DB, id: number): Linea[] {
+  return db.prepare('SELECT * FROM lineas_compra WHERE id_compra = ? ORDER BY orden, id_linea_compra').all(id) as Linea[];
+}
+
+export function reglaDeProveedor(db: DB, nombre: string | null): ReglaProveedor | null {
+  if (!nombre) return null;
+  const r = db
+    .prepare('SELECT r.* FROM reglas_proveedor r JOIN proveedores p ON p.id = r.proveedor_id WHERE p.nombre = ? COLLATE NOCASE')
+    .get(nombre) as ReglaProveedor | undefined;
+  return r ?? null;
+}
+
+export function asegurarProveedor(db: DB, nombre: string | null): number | null {
+  const n = nombre?.trim();
+  if (!n) return null;
+  db.prepare('INSERT INTO proveedores (nombre) VALUES (?) ON CONFLICT(nombre) DO NOTHING').run(n);
+  return (db.prepare('SELECT id FROM proveedores WHERE nombre = ? COLLATE NOCASE').get(n) as { id: number }).id;
+}
+
+/** Posibles duplicados: mismo proveedor + número de factura, o mismo archivo (huella SHA-256). */
+export function buscarDuplicados(db: DB, c: Pick<Compra, 'id_compra' | 'proveedor' | 'numero_factura' | 'huella_archivo'>) {
+  const res: { id_compra: number; motivo: string; estado_compra: string }[] = [];
+  if (c.numero_factura && c.proveedor) {
+    const filas = db
+      .prepare(
+        `SELECT id_compra, estado_compra FROM compras WHERE id_compra <> ? AND estado_compra <> 'anulada'
+         AND proveedor = ? COLLATE NOCASE AND lower(trim(numero_factura)) = lower(trim(?))`,
+      )
+      .all(c.id_compra, c.proveedor, c.numero_factura) as { id_compra: number; estado_compra: string }[];
+    for (const f of filas) res.push({ ...f, motivo: `Mismo proveedor y número de factura (${c.numero_factura})` });
+  }
+  if (c.huella_archivo) {
+    const filas = db
+      .prepare(`SELECT id_compra, estado_compra FROM compras WHERE id_compra <> ? AND estado_compra <> 'anulada' AND huella_archivo = ?`)
+      .all(c.id_compra, c.huella_archivo) as { id_compra: number; estado_compra: string }[];
+    for (const f of filas) if (!res.some((r) => r.id_compra === f.id_compra)) res.push({ ...f, motivo: 'Mismo archivo de factura (huella idéntica)' });
+  }
+  return res;
+}
+
+export interface DatosCabecera {
+  proveedor?: string | null;
+  numero_factura?: string | null;
+  fecha_compra?: string | null;
+  secuencia_compra?: number | null;
+  moneda?: string;
+  tasa_cambio_dop?: string | null;
+  subtotal_mercancia_cent?: number | null;
+  descuento_general_cent?: number;
+  envio_total_cent?: number;
+  otros_cargos_cent?: number;
+  impuestos_factura_cent?: number | null;
+  total_pagado_cent?: number | null;
+  metodo_prorrateo?: MetodoProrrateo;
+  impuesto_tratamiento?: TratamientoImpuesto;
+  impuesto_pct?: string | null;
+  referencia_invoice_manager?: string | null;
+  notas?: string | null;
+}
+
+export function crearCompra(db: DB, datos: DatosCabecera & { origen: Compra['origen']; documento_original?: string | null; huella_archivo?: string | null; extraccion_estado?: string }, usuarioId: number | null): number {
+  const r = db
+    .prepare(
+      `INSERT INTO compras (proveedor, proveedor_id, numero_factura, fecha_compra, moneda, origen, documento_original, huella_archivo, extraccion_estado, estado_compra)
+       VALUES (?,?,?,?,?,?,?,?,?, 'borrador')`,
+    )
+    .run(
+      datos.proveedor ?? null,
+      asegurarProveedor(db, datos.proveedor ?? null),
+      datos.numero_factura ?? null,
+      datos.fecha_compra ?? null,
+      (datos.moneda ?? 'DOP').toUpperCase(),
+      datos.origen,
+      datos.documento_original ?? null,
+      datos.huella_archivo ?? null,
+      datos.extraccion_estado ?? 'no_solicitada',
+    );
+  const id = Number(r.lastInsertRowid);
+  auditar(db, usuarioId, 'compra.crear', 'compra', id, { origen: datos.origen });
+  return id;
+}
+
+/** Campos que siguen editables después de confirmar (no alteran costos ni inventario). */
+const EDITABLES_TRAS_CONFIRMAR = new Set(['referencia_invoice_manager', 'notas', 'secuencia_compra', 'fecha_compra', 'numero_factura']);
+
+export function actualizarCabecera(db: DB, id: number, datos: DatosCabecera, usuarioId: number | null) {
+  const c = obtenerCompra(db, id);
+  const claves = Object.keys(datos) as (keyof DatosCabecera)[];
+  if (!EDITABLE.has(c.estado_compra)) {
+    const prohibidas = claves.filter((k) => !EDITABLES_TRAS_CONFIRMAR.has(k));
+    if (prohibidas.length) throw new ErrorUsuario(`La compra está ${c.estado_compra}: no se pueden cambiar ${prohibidas.join(', ')}.`, 409);
+  }
+  if (claves.length === 0) return;
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  for (const k of claves) {
+    let v = datos[k] as unknown;
+    if (k === 'moneda' && typeof v === 'string') v = v.toUpperCase();
+    if (typeof v === 'string' && v.trim() === '') v = null;
+    sets.push(`${k} = ?`);
+    vals.push(v ?? (['descuento_general_cent', 'envio_total_cent', 'otros_cargos_cent'].includes(k) ? 0 : null));
+  }
+  if ('proveedor' in datos) {
+    sets.push('proveedor_id = ?');
+    vals.push(asegurarProveedor(db, datos.proveedor ?? null));
+  }
+  sets.push('actualizado_en = ?');
+  vals.push(ahora());
+  db.prepare(`UPDATE compras SET ${sets.join(', ')} WHERE id_compra = ?`).run(...vals, id);
+  if (c.estado_compra === 'borrador') db.prepare(`UPDATE compras SET estado_compra = 'en_revision' WHERE id_compra = ?`).run(id);
+  auditar(db, usuarioId, 'compra.editar', 'compra', id, datos);
+}
+
+export interface DatosLinea {
+  id_linea_compra?: number;
+  codigo_producto?: string | null;
+  codigo_proveedor?: string | null;
+  descripcion_original?: string | null;
+  unidad_compra?: string;
+  cantidad_comprada?: number | null;
+  costo_unitario_origen?: string | null;
+  importe_linea_origen?: string | null;
+  descuento_pct?: string | null;
+  envio_manual_cent?: number | null;
+  campos_inciertos?: string[] | null;
+}
+
+/** Reemplaza el conjunto de líneas (tabla editable). Las que no vienen se eliminan. */
+export function guardarLineas(db: DB, id: number, lineas: DatosLinea[], usuarioId: number | null) {
+  const c = obtenerCompra(db, id);
+  const actuales = lineasDe(db, id);
+  if (!EDITABLE.has(c.estado_compra)) {
+    // Tras confirmar solo se permite asignar códigos (Lunett/proveedor) a líneas existentes.
+    for (const l of lineas) {
+      const act = actuales.find((a) => a.id_linea_compra === l.id_linea_compra);
+      if (!act) throw new ErrorUsuario('La compra ya está confirmada: no se pueden agregar ni quitar líneas.', 409);
+      const cambiaCosto =
+        (l.cantidad_comprada !== undefined && l.cantidad_comprada !== act.cantidad_comprada) ||
+        (l.costo_unitario_origen !== undefined && (l.costo_unitario_origen ?? null) !== act.costo_unitario_origen) ||
+        (l.descuento_pct !== undefined && (l.descuento_pct ?? null) !== act.descuento_pct);
+      if (cambiaCosto) throw new ErrorUsuario('La compra ya está confirmada: cantidades y costos no se pueden modificar.', 409);
+    }
+    if (lineas.length !== actuales.length) throw new ErrorUsuario('La compra ya está confirmada: no se pueden agregar ni quitar líneas.', 409);
+    db.transaction(() => {
+      for (const l of lineas) {
+        const cod = normalizarCodigo(l.codigo_producto);
+        if (cod) asegurarProducto(db, cod, l.descripcion_original ?? null);
+        db.prepare('UPDATE lineas_compra SET codigo_producto = ?, codigo_proveedor = ? WHERE id_linea_compra = ? AND id_compra = ?').run(
+          cod,
+          l.codigo_proveedor?.trim() || null,
+          l.id_linea_compra,
+          id,
+        );
+      }
+    })();
+    auditar(db, usuarioId, 'compra.asignar_codigos', 'compra', id);
+    return;
+  }
+  db.transaction(() => {
+    const conservar = new Set<number>();
+    lineas.forEach((l, i) => {
+      const vals = [
+        normalizarCodigo(l.codigo_producto),
+        l.codigo_proveedor?.trim() || null,
+        l.descripcion_original?.trim() || null,
+        l.unidad_compra?.trim() || 'unidad',
+        l.cantidad_comprada ?? null,
+        l.costo_unitario_origen?.toString().trim() || null,
+        l.importe_linea_origen?.toString().trim() || null,
+        l.descuento_pct?.toString().trim() || null,
+        l.envio_manual_cent ?? null,
+        l.campos_inciertos && l.campos_inciertos.length ? JSON.stringify(l.campos_inciertos) : null,
+        i,
+      ];
+      if (l.id_linea_compra && actuales.some((a) => a.id_linea_compra === l.id_linea_compra)) {
+        db.prepare(
+          `UPDATE lineas_compra SET codigo_producto=?, codigo_proveedor=?, descripcion_original=?, unidad_compra=?, cantidad_comprada=?,
+           costo_unitario_origen=?, importe_linea_origen=?, descuento_pct=?, envio_manual_cent=?, campos_inciertos=?, orden=? WHERE id_linea_compra=?`,
+        ).run(...vals, l.id_linea_compra);
+        conservar.add(l.id_linea_compra);
+      } else {
+        const r = db
+          .prepare(
+            `INSERT INTO lineas_compra (codigo_producto, codigo_proveedor, descripcion_original, unidad_compra, cantidad_comprada,
+             costo_unitario_origen, importe_linea_origen, descuento_pct, envio_manual_cent, campos_inciertos, orden, id_compra) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+          )
+          .run(...vals, id);
+        conservar.add(Number(r.lastInsertRowid));
+      }
+    });
+    for (const a of actuales) if (!conservar.has(a.id_linea_compra)) db.prepare('DELETE FROM lineas_compra WHERE id_linea_compra = ?').run(a.id_linea_compra);
+    db.prepare(`UPDATE compras SET actualizado_en = ?, estado_compra = CASE WHEN estado_compra='borrador' THEN 'en_revision' ELSE estado_compra END WHERE id_compra = ?`).run(ahora(), id);
+  })();
+  auditar(db, usuarioId, 'compra.lineas', 'compra', id, { lineas: lineas.length });
+}
+
+export function normalizarCodigo(c: string | null | undefined): string | null {
+  const t = c?.trim().toUpperCase().replace(/\s+/g, '');
+  return t ? t : null;
+}
+
+function cabeceraEntrada(c: Compra): CabeceraEntrada {
+  return {
+    moneda: c.moneda,
+    tasa_cambio_dop: c.tasa_cambio_dop,
+    subtotal_mercancia_cent: c.subtotal_mercancia_cent,
+    descuento_general_cent: c.descuento_general_cent,
+    envio_total_cent: c.envio_total_cent,
+    otros_cargos_cent: c.otros_cargos_cent,
+    impuestos_factura_cent: c.impuestos_factura_cent,
+    total_pagado_cent: c.total_pagado_cent,
+    metodo_prorrateo: c.metodo_prorrateo,
+    impuesto_tratamiento: c.impuesto_tratamiento,
+    impuesto_pct: c.impuesto_pct,
+  };
+}
+
+/** Recalcula costos con trazabilidad y los guarda (solo compras no confirmadas). */
+export function recalcular(db: DB, id: number): ResultadoCalculo {
+  const c = obtenerCompra(db, id);
+  const lineas = lineasDe(db, id);
+  const regla = reglaDeProveedor(db, c.proveedor);
+  const entrada: LineaEntrada[] = lineas.map((l) => ({
+    id: l.id_linea_compra,
+    codigo_producto: l.codigo_producto,
+    descripcion_original: l.descripcion_original,
+    cantidad_comprada: l.cantidad_comprada,
+    costo_unitario_origen: l.costo_unitario_origen,
+    importe_linea_origen: l.importe_linea_origen,
+    descuento_pct: l.descuento_pct,
+    envio_manual_cent: l.envio_manual_cent,
+  }));
+  const res = calcularCompra(cabeceraEntrada(c), entrada, regla);
+  if (!EDITABLE.has(c.estado_compra)) return res; // los costos de una compra confirmada quedan congelados
+  db.transaction(() => {
+    res.lineas.forEach((r, i) => {
+      db.prepare(
+        `UPDATE lineas_compra SET costo_unitario_neto_cent=?, envio_linea_cent=?, envio_unitario_cent=?, empaque_unitario_cent=?,
+         otros_costos_unitarios_cent=?, impuesto_unitario_cent=?, costo_unitario_total_cent=?, ajuste_redondeo_cent=?, precio_sugerido_cent=?, calculo_traza=?
+         WHERE id_linea_compra=?`,
+      ).run(
+        r.costo_unitario_neto_cent,
+        r.envio_linea_cent,
+        r.envio_unitario_cent,
+        r.empaque_unitario_cent,
+        r.otros_costos_unitarios_cent,
+        r.impuesto_unitario_cent,
+        r.costo_unitario_total_cent,
+        r.ajuste_redondeo_cent,
+        r.precio_sugerido_cent,
+        JSON.stringify(r.traza),
+        lineas[i].id_linea_compra,
+      );
+    });
+    db.prepare('UPDATE compras SET calculo_json = ?, actualizado_en = ? WHERE id_compra = ?').run(JSON.stringify({ ...res, lineas: undefined, calculado_en: ahora() }), ahora(), id);
+  })();
+  return res;
+}
+
+export function confirmarCompra(db: DB, id: number, opciones: { aceptarDiferencia?: boolean; aceptarDuplicado?: boolean }, usuarioId: number | null) {
+  const c = obtenerCompra(db, id);
+  if (c.estado_compra === 'confirmada') return { ya_confirmada: true, id_compra: id }; // idempotente
+  if (!EDITABLE.has(c.estado_compra)) throw new ErrorUsuario(`No se puede confirmar una compra en estado ${c.estado_compra}.`, 409);
+  const res = recalcular(db, id);
+  const bloqueos = res.avisos.filter((a) => a.tipo === 'bloqueo' && !(a.codigo === 'total_no_cuadra' && opciones.aceptarDiferencia));
+  if (bloqueos.length) throw new ErrorUsuario('La compra tiene puntos por resolver antes de confirmarla.', 422, { bloqueos });
+  const dups = buscarDuplicados(db, c);
+  if (dups.length && !opciones.aceptarDuplicado) throw new ErrorUsuario('Posible factura duplicada.', 409, { duplicados: dups });
+  const lineas = lineasDe(db, id);
+  db.transaction(() => {
+    for (const l of lineas) if (l.codigo_producto) asegurarProducto(db, l.codigo_producto, l.descripcion_original);
+    db.prepare(`UPDATE compras SET estado_compra='confirmada', confirmada_en=?, actualizado_en=? WHERE id_compra=?`).run(ahora(), ahora(), id);
+    // Registro de la compra en Invoice Manager: no hay API; queda como paso manual con los datos listos.
+    registrarOperacion(db, {
+      clave: `invoice_manager:registrar_compra:${id}`,
+      sistema: 'invoice_manager',
+      tipo: 'registrar_compra',
+      entidad: 'compra',
+      entidad_id: String(id),
+      estado: 'pendiente_manual',
+      vista_previa: { proveedor: c.proveedor, numero_factura: c.numero_factura, fecha: c.fecha_compra, lineas: lineas.length },
+    });
+  })();
+  auditar(db, usuarioId, 'compra.confirmar', 'compra', id, { aceptarDiferencia: !!opciones.aceptarDiferencia, aceptarDuplicado: !!opciones.aceptarDuplicado });
+  return { ya_confirmada: false, id_compra: id };
+}
+
+/**
+ * Aprueba precios finales por línea. Permitido también en compras confirmadas:
+ * cambiar un precio NO vuelve a registrar la compra ni toca inventario.
+ */
+export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: number; precio_venta_final_cent: number | null }[], usuarioId: number | null) {
+  const c = obtenerCompra(db, id);
+  if (c.estado_compra === 'anulada') throw new ErrorUsuario('La compra está anulada.', 409);
+  const cambios: { codigo: string | null; antes: number | null; despues: number | null }[] = [];
+  db.transaction(() => {
+    for (const p of precios) {
+      const l = db.prepare('SELECT * FROM lineas_compra WHERE id_linea_compra = ? AND id_compra = ?').get(p.id_linea_compra, id) as Linea | undefined;
+      if (!l) throw new ErrorUsuario(`La línea ${p.id_linea_compra} no pertenece a esta compra.`, 404);
+      if (p.precio_venta_final_cent !== null && (!Number.isInteger(p.precio_venta_final_cent) || p.precio_venta_final_cent <= 0)) {
+        throw new ErrorUsuario('El precio final debe ser un importe positivo.');
+      }
+      if (l.precio_venta_final_cent === p.precio_venta_final_cent && l.precio_estado === (p.precio_venta_final_cent === null ? 'pendiente' : 'aprobado')) continue;
+      db.prepare('UPDATE lineas_compra SET precio_venta_final_cent = ?, precio_estado = ?, precio_aprobado_en = ? WHERE id_linea_compra = ?').run(
+        p.precio_venta_final_cent,
+        p.precio_venta_final_cent === null ? 'pendiente' : 'aprobado',
+        p.precio_venta_final_cent === null ? null : ahora(),
+        p.id_linea_compra,
+      );
+      cambios.push({ codigo: l.codigo_producto, antes: l.precio_venta_final_cent, despues: p.precio_venta_final_cent });
+    }
+    // El Excel es la fuente oficial del precio: cada precio aprobado aquí queda pendiente de pasar al Excel.
+    for (const ch of cambios.filter((x) => x.despues !== null)) {
+      registrarOperacion(db, {
+        clave: `excel:precio:${id}:${ch.codigo ?? 'sin_codigo'}:${ch.despues}`,
+        sistema: 'excel',
+        tipo: 'anotar_precio_aprobado',
+        entidad: 'compra',
+        entidad_id: String(id),
+        estado: 'pendiente_manual',
+        vista_previa: { codigo: ch.codigo, precio_anterior_cent: ch.antes, precio_nuevo_cent: ch.despues, proveedor: c.proveedor, factura: c.numero_factura, fecha: c.fecha_compra },
+      });
+    }
+  })();
+  auditar(db, usuarioId, 'compra.aprobar_precios', 'compra', id, cambios);
+  return cambios;
+}
+
+export function anularCompra(db: DB, id: number, motivo: string, usuarioId: number | null) {
+  const c = obtenerCompra(db, id);
+  if (c.estado_compra === 'anulada') return;
+  if (c.estado_compra === 'referencia_historica') throw new ErrorUsuario('Las compras históricas importadas no se anulan aquí; corrija el Excel y vuelva a importar.', 409);
+  db.prepare(`UPDATE compras SET estado_compra='anulada', notas = trim(coalesce(notas,'') || ' [Anulada: ' || ? || ']'), actualizado_en=? WHERE id_compra=?`).run(motivo, ahora(), id);
+  db.prepare(`UPDATE operaciones_sync SET estado='cancelada', actualizado_en=? WHERE entidad='compra' AND entidad_id=? AND estado IN ('pendiente_manual','requiere_aprobacion','pendiente')`).run(ahora(), String(id));
+  auditar(db, usuarioId, 'compra.anular', 'compra', id, { motivo });
+}

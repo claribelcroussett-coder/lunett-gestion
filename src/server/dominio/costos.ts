@@ -1,0 +1,384 @@
+import { D, Dec, aDecimal, decimalACentavos, repartirCentavos, redondeoComercial, formatoRD } from './dinero.js';
+
+/**
+ * Motor de costos de una compra.
+ *
+ * Separación de conceptos (nunca se mezclan):
+ *   costo de compra (neto)   -> lo pagado al proveedor por unidad, ya con descuento, en DOP
+ *   costo total unitario     -> neto + envío + empaque + otros + impuesto NO incluido
+ *   gastos de venta          -> comisión de tarjeta: solo afecta al precio sugerido
+ *   precio sugerido          -> resultado de la regla del proveedor (si existe)
+ *   precio final aprobado    -> lo decide la propietaria; el sugerido nunca lo sustituye
+ *
+ * Unidades de compra: se respetan tal como vienen en la factura (un "par" es 1 unidad de compra).
+ */
+
+export type MetodoProrrateo = 'cantidad' | 'valor' | 'manual';
+export type TratamientoImpuesto = 'incluido' | 'no_aplica' | 'agregar' | 'pendiente';
+
+export interface ReglaProveedor {
+  descuento_pct?: string | null;
+  tasa_cambio_dop?: string | null;
+  metodo_envio?: MetodoProrrateo | null;
+  empaque_unitario_cent?: number | null;
+  otros_unitarios_cent?: number | null;
+  impuesto_tratamiento?: TratamientoImpuesto | null;
+  impuesto_pct?: string | null;
+  comision_tarjeta_pct?: string | null;
+  multiplicador?: string | null;
+  redondeo?: string | null;
+}
+
+export interface CabeceraEntrada {
+  moneda: string;
+  tasa_cambio_dop?: string | null;
+  /** En moneda de la factura (centavos de esa moneda). */
+  subtotal_mercancia_cent?: number | null;
+  /** En moneda de la factura. Descuento global de la factura. */
+  descuento_general_cent?: number | null;
+  /** En DOP: envío total a repartir. */
+  envio_total_cent?: number | null;
+  /** En DOP: otros cargos a repartir con el mismo método que el envío. */
+  otros_cargos_cent?: number | null;
+  /** En moneda de la factura: impuestos que figuran en la factura (informativo / verificación). */
+  impuestos_factura_cent?: number | null;
+  /** En moneda de la factura. */
+  total_pagado_cent?: number | null;
+  metodo_prorrateo: MetodoProrrateo;
+  impuesto_tratamiento: TratamientoImpuesto;
+  impuesto_pct?: string | null;
+}
+
+export interface LineaEntrada {
+  id?: number;
+  codigo_producto?: string | null;
+  descripcion_original?: string | null;
+  cantidad_comprada: number | null;
+  /** Costo unitario tal como figura en la factura, en moneda de origen. */
+  costo_unitario_origen: string | null;
+  /** Importe de la línea en la factura (para detectar confusiones unitario/total). */
+  importe_linea_origen?: string | null;
+  descuento_pct?: string | null;
+  /** Solo con método manual: envío asignado a la línea (DOP, centavos). */
+  envio_manual_cent?: number | null;
+}
+
+export interface LineaResultado {
+  indice: number;
+  costo_unitario_neto_cent: number | null;
+  envio_linea_cent: number | null;
+  envio_unitario_cent: number | null;
+  empaque_unitario_cent: number;
+  otros_costos_unitarios_cent: number | null;
+  impuesto_unitario_cent: number;
+  costo_unitario_total_cent: number | null;
+  ajuste_redondeo_cent: number;
+  precio_sugerido_cent: number | null;
+  traza: string[];
+}
+
+export interface Aviso {
+  tipo: 'bloqueo' | 'alerta';
+  codigo: string;
+  mensaje: string;
+  linea?: number;
+}
+
+export interface ResultadoCalculo {
+  lineas: LineaResultado[];
+  totales: {
+    unidades: number;
+    mercancia_neta_origen: string;
+    mercancia_neta_dop_cent: number;
+    descuento_general_dop_cent: number;
+    envio_repartido_cent: number;
+    otros_repartidos_cent: number;
+    impuestos_agregados_cent: number;
+    total_calculado_dop_cent: number;
+    total_pagado_dop_cent: number | null;
+    diferencia_total_cent: number | null;
+  };
+  avisos: Aviso[];
+  metodo_prorrateo: MetodoProrrateo;
+  impuesto_tratamiento: TratamientoImpuesto;
+  regla_aplicada: ReglaProveedor | null;
+}
+
+const TOLERANCIA_LINEA = new D('0.01');
+
+function tasaDe(cab: CabeceraEntrada, regla: ReglaProveedor | null): Dec | null {
+  if ((cab.moneda || 'DOP').toUpperCase() === 'DOP') return new D(1);
+  return aDecimal(cab.tasa_cambio_dop) ?? aDecimal(regla?.tasa_cambio_dop) ?? null;
+}
+
+export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], regla: ReglaProveedor | null = null): ResultadoCalculo {
+  const avisos: Aviso[] = [];
+  const bloqueo = (codigo: string, mensaje: string, linea?: number) => avisos.push({ tipo: 'bloqueo', codigo, mensaje, linea });
+  const alerta = (codigo: string, mensaje: string, linea?: number) => avisos.push({ tipo: 'alerta', codigo, mensaje, linea });
+
+  const moneda = (cab.moneda || 'DOP').toUpperCase();
+  const tasa = tasaDe(cab, regla);
+  if (!tasa) bloqueo('tasa_faltante', `La factura está en ${moneda}: indique la tasa de cambio a DOP.`);
+  else if (tasa.lte(0)) bloqueo('tasa_invalida', 'La tasa de cambio debe ser mayor que cero.');
+  const tasaEfectiva = tasa && tasa.gt(0) ? tasa : null;
+
+  const tratamiento = cab.impuesto_tratamiento;
+  if (tratamiento === 'pendiente') {
+    bloqueo('impuesto_ambiguo', 'Confirme el tratamiento del impuesto: ¿los costos ya lo incluyen, no aplica, o debe agregarse como costo?');
+  }
+  const impuestoPct = aDecimal(cab.impuesto_pct);
+  if (tratamiento === 'agregar' && !impuestoPct) bloqueo('impuesto_pct_faltante', 'Indique el porcentaje de impuesto a agregar.');
+
+  if (lineas.length === 0) bloqueo('sin_lineas', 'La compra no tiene líneas de productos.');
+
+  // 1) Neto por línea en moneda de origen (exacto)
+  const netoLineaOrigen: (Dec | null)[] = lineas.map((l, i) => {
+    const n = i + 1;
+    const cant = l.cantidad_comprada;
+    const unit = aDecimal(l.costo_unitario_origen);
+    if (cant === null || cant === undefined || !Number.isInteger(cant) || cant <= 0) {
+      bloqueo('cantidad_invalida', `Línea ${n}: falta la cantidad o no es un entero positivo.`, n);
+      return null;
+    }
+    if (unit === null) {
+      bloqueo('costo_faltante', `Línea ${n}: falta el costo unitario.`, n);
+      return null;
+    }
+    if (unit.isNeg()) {
+      bloqueo('costo_negativo', `Línea ${n}: el costo unitario no puede ser negativo.`, n);
+      return null;
+    }
+    // El descuento de la línea manda; la regla del proveedor solo se aplica si la línea no trae descuento.
+    const descLinea = aDecimal(l.descuento_pct);
+    const desc = descLinea ?? aDecimal(regla?.descuento_pct) ?? new D(0);
+    if (desc.lt(0) || desc.gt(100)) {
+      bloqueo('descuento_invalido', `Línea ${n}: el descuento debe estar entre 0 y 100 %.`, n);
+      return null;
+    }
+    const neto = unit.mul(cant).mul(new D(100).sub(desc)).div(100);
+    // Detección de confusión entre importe unitario e importe total
+    const importe = aDecimal(l.importe_linea_origen);
+    if (importe !== null && neto.sub(importe).abs().gt(TOLERANCIA_LINEA)) {
+      const bruto = unit.mul(cant);
+      let detalle = '';
+      if (cant > 1 && unit.sub(importe).abs().lte(TOLERANCIA_LINEA)) detalle = ' El costo unitario coincide con el importe de la línea: parece un total, no un unitario.';
+      else if (bruto.sub(importe).abs().lte(TOLERANCIA_LINEA) && !desc.isZero()) detalle = ' El importe de la factura ya parece incluir el descuento o no tenerlo: revise para no aplicarlo dos veces.';
+      bloqueo('importe_no_cuadra', `Línea ${n}: cantidad × costo unitario${desc.isZero() ? '' : ' − descuento'} = ${neto.toFixed(2)}, pero la factura indica ${importe.toFixed(2)}.${detalle}`, n);
+    }
+    return neto;
+  });
+
+  const lineasValidas = netoLineaOrigen.every((x) => x !== null);
+  const cantidades = lineas.map((l) => (Number.isInteger(l.cantidad_comprada) && (l.cantidad_comprada as number) > 0 ? (l.cantidad_comprada as number) : 0));
+  const unidades = cantidades.reduce((a, b) => a + b, 0);
+  const mercanciaOrigen = netoLineaOrigen.reduce<Dec>((a, x) => a.add(x ?? 0), new D(0));
+
+  // Subtotal de mercancía declarado vs. calculado
+  if (cab.subtotal_mercancia_cent !== null && cab.subtotal_mercancia_cent !== undefined && lineasValidas) {
+    const declarado = new D(cab.subtotal_mercancia_cent).div(100);
+    const dif = mercanciaOrigen.sub(declarado);
+    if (dif.abs().gt(TOLERANCIA_LINEA)) {
+      alerta('subtotal_no_cuadra', `La suma de líneas (${mercanciaOrigen.toFixed(2)} ${moneda}) no coincide con el subtotal de mercancía de la factura (${declarado.toFixed(2)} ${moneda}). Diferencia: ${dif.toFixed(2)}.`);
+    }
+  }
+
+  const resultados: LineaResultado[] = lineas.map((_, i) => ({
+    indice: i + 1,
+    costo_unitario_neto_cent: null,
+    envio_linea_cent: null,
+    envio_unitario_cent: null,
+    empaque_unitario_cent: 0,
+    otros_costos_unitarios_cent: null,
+    impuesto_unitario_cent: 0,
+    costo_unitario_total_cent: null,
+    ajuste_redondeo_cent: 0,
+    precio_sugerido_cent: null,
+    traza: [],
+  }));
+
+  const pesosValor = netoLineaOrigen.map((x) => (x ?? new D(0)).mul(tasaEfectiva ?? 0));
+  const pesosCantidad = cantidades.map((c) => new D(c));
+  const metodo = cab.metodo_prorrateo;
+  const pesos = metodo === 'valor' ? pesosValor : pesosCantidad;
+
+  // 2) Descuento general (moneda de origen -> DOP), siempre repartido por valor neto.
+  let descGeneralDop = 0;
+  let repDesc: number[] = lineas.map(() => 0);
+  if (cab.descuento_general_cent && tasaEfectiva && lineasValidas) {
+    descGeneralDop = decimalACentavos(new D(cab.descuento_general_cent).div(100).mul(tasaEfectiva));
+    try {
+      repDesc = repartirCentavos(descGeneralDop, pesosValor);
+    } catch (e) {
+      bloqueo('reparto_descuento', `No se pudo repartir el descuento general: ${(e as Error).message}`);
+    }
+  }
+
+  // 3) Envío
+  const envioTotal = cab.envio_total_cent ?? 0;
+  let repEnvio: number[] = lineas.map(() => 0);
+  if (metodo === 'manual') {
+    const faltan = lineas.filter((l) => l.envio_manual_cent === null || l.envio_manual_cent === undefined).length;
+    repEnvio = lineas.map((l) => l.envio_manual_cent ?? 0);
+    const suma = repEnvio.reduce((a, b) => a + b, 0);
+    if (faltan > 0 && envioTotal !== 0) bloqueo('envio_manual_incompleto', `Reparto manual: faltan importes de envío en ${faltan} línea(s).`);
+    if (suma !== envioTotal) bloqueo('envio_manual_no_cuadra', `Reparto manual: las líneas suman ${formatoRD(suma)} y el envío total es ${formatoRD(envioTotal)}.`);
+  } else if (envioTotal !== 0 && lineasValidas && (metodo === 'cantidad' || tasaEfectiva)) {
+    try {
+      repEnvio = repartirCentavos(envioTotal, pesos);
+    } catch (e) {
+      bloqueo('reparto_envio', `No se pudo repartir el envío: ${(e as Error).message}`);
+    }
+  }
+
+  // 4) Otros cargos: mismo método que el envío (manual -> por cantidad, documentado en la traza)
+  const otrosTotal = cab.otros_cargos_cent ?? 0;
+  let repOtros: number[] = lineas.map(() => 0);
+  if (otrosTotal !== 0 && lineasValidas) {
+    try {
+      repOtros = repartirCentavos(otrosTotal, metodo === 'valor' ? pesosValor : pesosCantidad);
+    } catch (e) {
+      bloqueo('reparto_otros', `No se pudo repartir otros cargos: ${(e as Error).message}`);
+    }
+  }
+
+  const empaqueUnit = regla?.empaque_unitario_cent ?? 0;
+  const otrosUnitRegla = regla?.otros_unitarios_cent ?? 0;
+  const multiplicador = aDecimal(regla?.multiplicador);
+  const comision = aDecimal(regla?.comision_tarjeta_pct);
+  if (comision && (comision.lt(0) || comision.gte(100))) bloqueo('comision_invalida', 'La comisión de tarjeta debe estar entre 0 y 100 %.');
+
+  let impuestosAgregados = 0;
+
+  lineas.forEach((l, i) => {
+    const r = resultados[i];
+    const neto = netoLineaOrigen[i];
+    const cant = cantidades[i];
+    if (!neto || !tasaEfectiva || cant <= 0) return;
+    const unitOrigen = aDecimal(l.costo_unitario_origen)!;
+    const descLinea = aDecimal(l.descuento_pct);
+    const desc = descLinea ?? aDecimal(regla?.descuento_pct) ?? new D(0);
+
+    // Neto unitario exacto en DOP, menos la parte unitaria del descuento general
+    const netoUnitDop = neto.div(cant).mul(tasaEfectiva);
+    const descGenUnit = new D(repDesc[i]).div(cant);
+    const netoUnitCent = decimalACentavos(netoUnitDop.mul(100).sub(descGenUnit).div(100));
+    r.costo_unitario_neto_cent = netoUnitCent;
+    r.traza.push(
+      `Costo de origen: ${unitOrigen.toString()} ${moneda}` +
+        (desc.isZero() ? '' : ` − ${desc.toString()} % de descuento${descLinea ? ' (línea)' : ' (regla del proveedor)'}`) +
+        (moneda === 'DOP' ? '' : ` × tasa ${tasaEfectiva.toString()}`) +
+        (repDesc[i] ? ` − descuento general ${formatoRD(repDesc[i])}/${cant}` : '') +
+        ` = ${formatoRD(netoUnitCent)} por unidad de compra`,
+    );
+
+    // Envío
+    const envLinea = repEnvio[i] ?? 0;
+    r.envio_linea_cent = envLinea;
+    const envUnit = Math.round(envLinea / cant);
+    r.envio_unitario_cent = envUnit;
+    const ajusteEnv = envLinea - envUnit * cant;
+    r.traza.push(
+      `Envío (${metodo === 'cantidad' ? 'por cantidad' : metodo === 'valor' ? 'por valor neto' : 'manual'}): ${formatoRD(envLinea)} a la línea ÷ ${cant} = ${formatoRD(envUnit)} por unidad` +
+        (ajusteEnv ? ` (ajuste de redondeo de ${ajusteEnv} centavo(s) en la línea)` : ''),
+    );
+
+    // Otros cargos repartidos + otros unitarios de la regla
+    const otrosLinea = repOtros[i] ?? 0;
+    const otrosUnitRep = Math.round(otrosLinea / cant);
+    const ajusteOtros = otrosLinea - otrosUnitRep * cant;
+    r.otros_costos_unitarios_cent = otrosUnitRep + otrosUnitRegla;
+    if (otrosLinea || otrosUnitRegla) r.traza.push(`Otros costos: ${formatoRD(otrosUnitRep)} repartidos + ${formatoRD(otrosUnitRegla)} de la regla del proveedor`);
+
+    r.empaque_unitario_cent = empaqueUnit;
+    if (empaqueUnit) r.traza.push(`Empaque (regla del proveedor): ${formatoRD(empaqueUnit)} por unidad`);
+
+    // Impuesto: solo se agrega si se indica expresamente
+    let impUnit = 0;
+    if (tratamiento === 'agregar' && impuestoPct) {
+      impUnit = decimalACentavos(new D(netoUnitCent).mul(impuestoPct).div(100).div(100));
+      r.traza.push(`Impuesto no incluido: ${impuestoPct.toString()} % sobre el neto = ${formatoRD(impUnit)}`);
+    } else if (tratamiento === 'incluido') {
+      r.traza.push('Impuesto ya incluido en el costo: no se agrega nada.');
+    } else if (tratamiento === 'no_aplica') {
+      r.traza.push('Impuesto: no aplica.');
+    }
+    r.impuesto_unitario_cent = impUnit;
+    impuestosAgregados += impUnit * cant;
+
+    r.ajuste_redondeo_cent = ajusteEnv + ajusteOtros;
+    const total = netoUnitCent + envUnit + r.otros_costos_unitarios_cent + empaqueUnit + impUnit;
+    r.costo_unitario_total_cent = total;
+    r.traza.push(`Costo total unitario = ${formatoRD(total)}`);
+
+    // Precio sugerido (solo si hay regla de precio). Nunca sustituye al precio aprobado.
+    if (multiplicador && multiplicador.gt(0)) {
+      let base = new D(total).mul(multiplicador);
+      if (comision && comision.gt(0) && comision.lt(100)) base = base.div(new D(1).sub(comision.div(100)));
+      const bruto = base.toDecimalPlaces(0, D.ROUND_HALF_UP).toNumber();
+      const redondeado = redondeoComercial(bruto, regla?.redondeo ?? 'ninguno');
+      r.precio_sugerido_cent = redondeado;
+      r.traza.push(
+        `Precio sugerido: costo total × ${multiplicador.toString()}` +
+          (comision && comision.gt(0) ? ` ÷ (1 − ${comision.toString()} % comisión de tarjeta)` : '') +
+          ` = ${formatoRD(bruto)}` +
+          (redondeado !== bruto ? ` → redondeo comercial ${formatoRD(redondeado)}` : ''),
+      );
+    }
+  });
+
+  // Verificación contra el total pagado.
+  // El total calculado reconstruye lo pagado: mercancía neta + impuestos agregados + envío + otros cargos.
+  const mercanciaDop = tasaEfectiva ? decimalACentavos(mercanciaOrigen.mul(tasaEfectiva)) : 0;
+  const envioRepartido = repEnvio.reduce((a, b) => a + b, 0);
+  const otrosRepartidos = repOtros.reduce((a, b) => a + b, 0);
+  if (lineasValidas && metodo !== 'manual' && envioRepartido !== envioTotal) {
+    bloqueo('envio_no_cuadra', `El envío repartido (${formatoRD(envioRepartido)}) no coincide con el envío total (${formatoRD(envioTotal)}).`);
+  }
+  const totalReconstruido = mercanciaDop - descGeneralDop + impuestosAgregados + envioTotal + otrosTotal;
+  let totalPagadoDop: number | null = null;
+  let diferencia: number | null = null;
+  if (cab.total_pagado_cent !== null && cab.total_pagado_cent !== undefined && tasaEfectiva) {
+    totalPagadoDop = decimalACentavos(new D(cab.total_pagado_cent).div(100).mul(tasaEfectiva));
+    diferencia = totalPagadoDop - totalReconstruido;
+    const tolerancia = Math.max(1, lineas.length); // un centavo por línea por redondeos
+    if (Math.abs(diferencia) > tolerancia) {
+      bloqueo(
+        'total_no_cuadra',
+        `El total calculado (${formatoRD(totalReconstruido)}) no coincide con el total pagado (${formatoRD(totalPagadoDop)}). Diferencia: ${formatoRD(diferencia)}. Revise líneas, envío, impuestos y descuentos, o acepte la diferencia explícitamente.`,
+      );
+    }
+  } else {
+    alerta('total_ausente', 'No se indicó el total pagado: no se puede verificar la suma de las líneas.');
+  }
+
+  // Aviso informativo si la factura declara impuestos y se marcó "agregar": comparar
+  if (tratamiento === 'agregar' && cab.impuestos_factura_cent && tasaEfectiva) {
+    const declaradoDop = decimalACentavos(new D(cab.impuestos_factura_cent).div(100).mul(tasaEfectiva));
+    if (Math.abs(declaradoDop - impuestosAgregados) > lineas.length) {
+      alerta('impuesto_no_cuadra', `Impuestos calculados ${formatoRD(impuestosAgregados)} vs. impuestos de la factura ${formatoRD(declaradoDop)}.`);
+    }
+  }
+  if (tratamiento === 'incluido' && cab.impuestos_factura_cent) {
+    alerta('impuesto_informativo', 'La factura muestra impuestos, marcados como ya incluidos en los costos: no se suman de nuevo.');
+  }
+
+  return {
+    lineas: resultados,
+    totales: {
+      unidades,
+      mercancia_neta_origen: mercanciaOrigen.toFixed(2),
+      mercancia_neta_dop_cent: mercanciaDop,
+      descuento_general_dop_cent: descGeneralDop,
+      envio_repartido_cent: envioRepartido,
+      otros_repartidos_cent: otrosRepartidos,
+      impuestos_agregados_cent: impuestosAgregados,
+      total_calculado_dop_cent: totalReconstruido,
+      total_pagado_dop_cent: totalPagadoDop,
+      diferencia_total_cent: diferencia,
+    },
+    avisos,
+    metodo_prorrateo: metodo,
+    impuesto_tratamiento: tratamiento,
+    regla_aplicada: regla,
+  };
+}
