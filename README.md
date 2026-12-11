@@ -176,4 +176,18 @@ Proyecto en Google Cloud con la API de Drive habilitada y un cliente OAuth web. 
 
 ## 9. Pruebas
 
-`npm test` ejecuta 66 pruebas: prorrateo Medcrystal (RD$13 por unidad, total RD$12,000), repartos con centavos, impuestos incluidos, factura duplicada, reposición del mismo producto, selección del precio más reciente, fechas ausentes y compras empatadas, piezas compuestas, credenciales ausentes, fallos y reintentos de sincronización con WhatAlo (simulado), datos dudosos, acceso privado a documentos y datos, importación del Excel (incluida su estructura real: «Precio unitario FINAL», costo con descuento, fechas en «Suplidor», PUR, día/mes invertido, piezas armadas, hojas en COP/USD) y servicio de la interfaz.
+`npm test` ejecuta 75 pruebas: prorrateo Medcrystal (RD$13 por unidad, total RD$12,000), repartos con centavos, impuestos incluidos, factura duplicada, reposición del mismo producto, selección del precio más reciente, fechas ausentes y compras empatadas, piezas compuestas, credenciales ausentes, fallos y reintentos de sincronización con WhatAlo (simulado), datos dudosos, acceso privado a documentos y datos, importación del Excel (incluida su estructura real: «Precio unitario FINAL», costo con descuento, fechas en «Suplidor», PUR, día/mes invertido, piezas armadas, hojas en COP/USD) y servicio de la interfaz.
+
+
+### Asignación de códigos Lunett en una compra
+
+Cada línea de la compra tiene un botón **Buscar** que abre el buscador de códigos (pantalla completa en el celular):
+
+- Muestra código Lunett, descripción, proveedor, categoría, costo y precio de venta vigentes.
+- Por defecto muestra solo los artículos del mismo proveedor o tienda (por ejemplo, «MED CRYSTAL» y «Medcrystal» cuentan como el mismo). También puede filtrar por categoría.
+- Marca como **reutilizable** el código que coincide en proveedor, categoría, costo (neto o total por unidad) y precio de venta, aunque el diseño sea distinto.
+- Si la ficha no tiene categoría, la deduce de la primera palabra de la descripción («Aretes larimar» → Arete) y la marca como «deducida». Nunca la guarda en la ficha.
+- Antes de crear un código nuevo, muestra la secuencia de ese proveedor (prefijo, último número, siguiente libre y números sin usar). La propuesta solo se copia al campo; no se asigna sola.
+- Si falta el precio de venta, la línea puede quedar con la **asignación pendiente**, con su motivo.
+- Los cambios quedan en el borrador hasta pulsar «Guardar».
+- Reutilizar un código no modifica su ficha. Un código nuevo crea su ficha al confirmar la compra, con la categoría elegida.

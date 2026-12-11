@@ -9,6 +9,7 @@ import {
 } from '../servicios/compras.js';
 import { recibirFactura, extraerEnCompra } from '../servicios/facturas.js';
 import { extraccionConfigurada } from '../servicios/extraccion.js';
+import { buscarCodigos, secuenciaProveedor, categoriasConocidas } from '../servicios/codigos.js';
 
 export async function leerArchivo(req: FastifyRequest): Promise<{ buf: Buffer; nombre: string; campos: Record<string, string> }> {
   const parte = await req.file({ limits: { fileSize: 25 * 1024 * 1024 } });
@@ -62,6 +63,8 @@ const EsquemaLinea = z
     descuento_pct: decimalTxt,
     envio_manual_cent: cent,
     campos_inciertos: z.array(z.string()).nullable().optional(),
+    categoria_propuesta: z.string().max(80).nullable().optional(),
+    codigo_pendiente_motivo: z.string().max(200).nullable().optional(),
   })
   .strict();
 
@@ -176,6 +179,31 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
   });
 
   // ----- Proveedores y reglas -----
+  // ----- Asignación de códigos Lunett (solo consulta: no asigna ni modifica productos) -----
+  app.get('/api/codigos/buscar', async (req) => {
+    const opcCent = z.preprocess((v) => (v === '' || v === undefined ? undefined : Number(v)), z.number().int().optional());
+    const q = z
+      .object({
+        texto: z.string().max(100).optional(),
+        proveedor: z.string().max(200).optional(),
+        solo_proveedor: z.enum(['0', '1']).optional(),
+        categoria: z.string().max(80).optional(),
+        solo_categoria: z.enum(['0', '1']).optional(),
+        costo_total_cent: opcCent,
+        costo_neto_cent: opcCent,
+        precio_cent: opcCent,
+      })
+      .parse(req.query);
+    return buscarCodigos(ctx.db, { ...q, solo_proveedor: q.solo_proveedor === '1', solo_categoria: q.solo_categoria === '1' });
+  });
+
+  app.get('/api/codigos/secuencia', async (req) => {
+    const q = z.object({ proveedor: z.string().max(200), reservados: z.string().max(2000).optional() }).parse(req.query);
+    return secuenciaProveedor(ctx.db, q.proveedor, (q.reservados ?? '').split(',').map((x) => x.trim()).filter(Boolean));
+  });
+
+  app.get('/api/codigos/categorias', async () => categoriasConocidas(ctx.db));
+
   app.get('/api/proveedores', async () =>
     ctx.db.prepare('SELECT p.*, r.descuento_pct, r.tasa_cambio_dop, r.metodo_envio, r.empaque_unitario_cent, r.otros_unitarios_cent, r.impuesto_tratamiento, r.impuesto_pct, r.comision_tarjeta_pct, r.multiplicador, r.redondeo FROM proveedores p LEFT JOIN reglas_proveedor r ON r.proveedor_id = p.id ORDER BY p.nombre').all(),
   );

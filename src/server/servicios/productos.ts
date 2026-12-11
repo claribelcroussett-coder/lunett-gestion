@@ -19,9 +19,9 @@ export interface Producto {
   actualizado_en: string;
 }
 
-/** Crea el producto si no existe (un código Lunett = un producto). Nunca duplica. */
-export function asegurarProducto(db: DB, codigo: string, nombreSugerido: string | null) {
-  db.prepare('INSERT INTO productos (codigo, nombre) VALUES (?, ?) ON CONFLICT(codigo) DO NOTHING').run(codigo, nombreSugerido?.slice(0, 200) ?? null);
+/** Crea el producto si no existe (un código Lunett = un producto). Nunca duplica ni modifica una ficha existente. */
+export function asegurarProducto(db: DB, codigo: string, nombreSugerido: string | null, categoria: string | null = null) {
+  db.prepare('INSERT INTO productos (codigo, nombre, categoria) VALUES (?, ?, ?) ON CONFLICT(codigo) DO NOTHING').run(codigo, nombreSugerido?.slice(0, 200) ?? null, categoria?.trim() || null);
 }
 
 export function obtenerProducto(db: DB, codigo: string): Producto {

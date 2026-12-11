@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, enlaceDocumento, ErrorApi } from '../api';
+import { SelectorCodigo } from '../componentes/SelectorCodigo';
 import { Cabecera, CampoFecha, CampoPesos, Cargando, Chip, ESTADO_COMPRA, fecha, fechaHora, rd, useAccion, useAviso, useDatos } from '../util';
 
 interface Linea {
@@ -30,6 +31,8 @@ interface Linea {
   calculo_traza?: string[];
   origen_hoja?: string | null;
   origen_fila?: number | null;
+  categoria_propuesta?: string | null;
+  codigo_pendiente_motivo?: string | null;
 }
 interface Aviso {
   tipo: 'bloqueo' | 'alerta';
@@ -113,6 +116,24 @@ export default function CompraDetalle() {
   const [aceptarDiferencia, setAceptarDiferencia] = useState(false);
   const [dupConfirmar, setDupConfirmar] = useState<Detalle['duplicados'] | null>(null);
   const [verTraza, setVerTraza] = useState(false);
+  const [selector, setSelector] = useState<number | null>(null);
+
+  // Códigos ya elegidos en las demás líneas (para no proponer dos veces el mismo código nuevo).
+  const reservados = useMemo(
+    () => lineas.filter((_, j) => j !== selector).map((l) => l.codigo_producto).filter((x): x is string => !!x),
+    [lineas, selector],
+  );
+
+  // Aviso al salir con cambios sin guardar: el borrador solo se guarda con «Guardar».
+  useEffect(() => {
+    if (!sucio) return;
+    const h = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [sucio]);
 
   useEffect(() => {
     if (!d) return;
@@ -162,6 +183,8 @@ export default function CompraDetalle() {
             codigo_producto: l.codigo_producto || null,
             codigo_proveedor: l.codigo_proveedor || null,
             descripcion_original: l.descripcion_original || null,
+            categoria_propuesta: l.categoria_propuesta || null,
+            codigo_pendiente_motivo: l.codigo_producto ? null : l.codigo_pendiente_motivo || null,
             ...(editable
               ? {
                   unidad_compra: l.unidad_compra || 'unidad',
@@ -428,8 +451,31 @@ export default function CompraDetalle() {
                             </button>
                           )}
                         </td>
-                        <td>
-                          <input value={l.codigo_producto ?? ''} placeholder="Pendiente" className={l.codigo_producto ? '' : 'vacio-pendiente'} onChange={(e) => cambiarLinea(i, 'codigo_producto', e.target.value.toUpperCase())} disabled={c.estado_compra === 'anulada'} style={{ minWidth: 90 }} />
+                        <td className="celda-codigo">
+                          <div className="codigo-y-buscar">
+                            <input
+                              value={l.codigo_producto ?? ''}
+                              placeholder="Pendiente"
+                              className={l.codigo_producto ? '' : 'vacio-pendiente'}
+                              onChange={(e) => {
+                                cambiarLinea(i, 'codigo_producto', e.target.value.toUpperCase());
+                                if (e.target.value) cambiarLinea(i, 'codigo_pendiente_motivo', null);
+                              }}
+                              disabled={c.estado_compra === 'anulada'}
+                              style={{ minWidth: 80 }}
+                            />
+                            {c.estado_compra !== 'anulada' && (
+                              <button className="mini" title="Buscar un código existente o crear uno nuevo" onClick={() => setSelector(i)}>
+                                Buscar
+                              </button>
+                            )}
+                          </div>
+                          {!l.codigo_producto && l.codigo_pendiente_motivo && (
+                            <span className="chip ambar" title="Asignación dejada pendiente a propósito">
+                              Pendiente: {l.codigo_pendiente_motivo}
+                            </span>
+                          )}
+                          {l.categoria_propuesta && <div className="tenue"><small>{l.categoria_propuesta}</small></div>}
                         </td>
                         <td>
                           <input value={l.codigo_proveedor ?? ''} className={inc(l, 'codigo_proveedor')} onChange={(e) => cambiarLinea(i, 'codigo_proveedor', e.target.value)} disabled={c.estado_compra === 'anulada'} style={{ minWidth: 80 }} />
@@ -685,6 +731,42 @@ export default function CompraDetalle() {
           )}
         </div>
       </div>
+      {selector !== null && lineas[selector] && (
+        <SelectorCodigo
+          linea={{
+            numero: selector + 1,
+            codigo_producto: lineas[selector].codigo_producto,
+            descripcion: lineas[selector].descripcion_original,
+            proveedor: cab.proveedor || null,
+            costo_total_cent: lineas[selector].costo_unitario_total_cent ?? null,
+            costo_neto_cent: lineas[selector].costo_unitario_neto_cent ?? null,
+            precio_cent: lineas[selector].id_linea_compra ? precios[lineas[selector].id_linea_compra!] ?? null : null,
+            precio_editable: !!lineas[selector].id_linea_compra,
+            categoria: lineas[selector].categoria_propuesta ?? null,
+            codigo_pendiente_motivo: lineas[selector].codigo_pendiente_motivo ?? null,
+          }}
+          reservados={reservados}
+          onPrecio={(v) => {
+            const idl = lineas[selector].id_linea_compra;
+            if (idl) setPrecios((x) => ({ ...x, [idl]: v }));
+          }}
+          onElegir={(codigo, categoria) => {
+            const i = selector;
+            setLineas((ls) => ls.map((x, j) => (j === i ? { ...x, codigo_producto: codigo, codigo_pendiente_motivo: null, categoria_propuesta: categoria } : x)));
+            setSucio(true);
+            setSelector(null);
+            avisar(`Línea ${i + 1}: código ${codigo}. Pulse «Guardar» para conservarlo en el borrador.`);
+          }}
+          onPendiente={(motivo, categoria) => {
+            const i = selector;
+            setLineas((ls) => ls.map((x, j) => (j === i ? { ...x, codigo_producto: null, codigo_pendiente_motivo: motivo, categoria_propuesta: categoria } : x)));
+            setSucio(true);
+            setSelector(null);
+            avisar(`Línea ${i + 1}: asignación pendiente (${motivo.toLowerCase()}). Pulse «Guardar» para conservarlo.`);
+          }}
+          onCerrar={() => setSelector(null)}
+        />
+      )}
     </>
   );
 }

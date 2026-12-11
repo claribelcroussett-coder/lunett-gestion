@@ -71,6 +71,8 @@ export interface Linea {
   origen_hoja: string | null;
   origen_fila: number | null;
   origen_archivo: string | null;
+  categoria_propuesta: string | null;
+  codigo_pendiente_motivo: string | null;
 }
 
 const EDITABLE = new Set(['borrador', 'en_revision']);
@@ -223,6 +225,14 @@ export interface DatosLinea {
   descuento_pct?: string | null;
   envio_manual_cent?: number | null;
   campos_inciertos?: string[] | null;
+  categoria_propuesta?: string | null;
+  codigo_pendiente_motivo?: string | null;
+}
+
+/** Con código asignado la línea deja de estar pendiente de asignación. */
+function motivoPendiente(l: DatosLinea, codigo: string | null): string | null {
+  if (codigo) return null;
+  return l.codigo_pendiente_motivo?.trim() || null;
 }
 
 /** Reemplaza el conjunto de líneas (tabla editable). Las que no vienen se eliminan. */
@@ -244,10 +254,17 @@ export function guardarLineas(db: DB, id: number, lineas: DatosLinea[], usuarioI
     db.transaction(() => {
       for (const l of lineas) {
         const cod = normalizarCodigo(l.codigo_producto);
-        if (cod) asegurarProducto(db, cod, l.descripcion_original ?? null);
-        db.prepare('UPDATE lineas_compra SET codigo_producto = ?, codigo_proveedor = ? WHERE id_linea_compra = ? AND id_compra = ?').run(
+        const act = actuales.find((a) => a.id_linea_compra === l.id_linea_compra)!;
+        const categoria = l.categoria_propuesta !== undefined ? l.categoria_propuesta?.trim() || null : act.categoria_propuesta;
+        // Solo crea la ficha si el código es nuevo; una ficha existente nunca se modifica.
+        if (cod) asegurarProducto(db, cod, l.descripcion_original ?? act.descripcion_original, categoria);
+        db.prepare(
+          'UPDATE lineas_compra SET codigo_producto = ?, codigo_proveedor = ?, categoria_propuesta = ?, codigo_pendiente_motivo = ? WHERE id_linea_compra = ? AND id_compra = ?',
+        ).run(
           cod,
-          l.codigo_proveedor?.trim() || null,
+          l.codigo_proveedor !== undefined ? l.codigo_proveedor?.trim() || null : act.codigo_proveedor,
+          categoria,
+          l.codigo_pendiente_motivo !== undefined ? motivoPendiente(l, cod) : cod ? null : act.codigo_pendiente_motivo,
           l.id_linea_compra,
           id,
         );
@@ -259,8 +276,9 @@ export function guardarLineas(db: DB, id: number, lineas: DatosLinea[], usuarioI
   db.transaction(() => {
     const conservar = new Set<number>();
     lineas.forEach((l, i) => {
+      const cod = normalizarCodigo(l.codigo_producto);
       const vals = [
-        normalizarCodigo(l.codigo_producto),
+        cod,
         l.codigo_proveedor?.trim() || null,
         l.descripcion_original?.trim() || null,
         l.unidad_compra?.trim() || 'unidad',
@@ -270,19 +288,21 @@ export function guardarLineas(db: DB, id: number, lineas: DatosLinea[], usuarioI
         l.descuento_pct?.toString().trim() || null,
         l.envio_manual_cent ?? null,
         l.campos_inciertos && l.campos_inciertos.length ? JSON.stringify(l.campos_inciertos) : null,
+        l.categoria_propuesta?.trim() || null,
+        motivoPendiente(l, cod),
         i,
       ];
       if (l.id_linea_compra && actuales.some((a) => a.id_linea_compra === l.id_linea_compra)) {
         db.prepare(
           `UPDATE lineas_compra SET codigo_producto=?, codigo_proveedor=?, descripcion_original=?, unidad_compra=?, cantidad_comprada=?,
-           costo_unitario_origen=?, importe_linea_origen=?, descuento_pct=?, envio_manual_cent=?, campos_inciertos=?, orden=? WHERE id_linea_compra=?`,
+           costo_unitario_origen=?, importe_linea_origen=?, descuento_pct=?, envio_manual_cent=?, campos_inciertos=?, categoria_propuesta=?, codigo_pendiente_motivo=?, orden=? WHERE id_linea_compra=?`,
         ).run(...vals, l.id_linea_compra);
         conservar.add(l.id_linea_compra);
       } else {
         const r = db
           .prepare(
             `INSERT INTO lineas_compra (codigo_producto, codigo_proveedor, descripcion_original, unidad_compra, cantidad_comprada,
-             costo_unitario_origen, importe_linea_origen, descuento_pct, envio_manual_cent, campos_inciertos, orden, id_compra) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+             costo_unitario_origen, importe_linea_origen, descuento_pct, envio_manual_cent, campos_inciertos, categoria_propuesta, codigo_pendiente_motivo, orden, id_compra) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           )
           .run(...vals, id);
         conservar.add(Number(r.lastInsertRowid));
@@ -331,6 +351,11 @@ export function recalcular(db: DB, id: number): ResultadoCalculo {
     envio_manual_cent: l.envio_manual_cent,
   }));
   const res = calcularCompra(cabeceraEntrada(c), entrada, regla);
+  // Asignación de códigos: una línea sin código debe buscarse o dejarse pendiente a propósito (no bloquea).
+  lineas.forEach((l, i) => {
+    if (!l.codigo_producto && !l.codigo_pendiente_motivo)
+      res.avisos.push({ tipo: 'alerta', codigo: 'sin_codigo', linea: i, mensaje: 'Sin código Lunett: búsquelo con «Buscar código» o déjelo pendiente.' });
+  });
   if (!EDITABLE.has(c.estado_compra)) return res; // los costos de una compra confirmada quedan congelados
   db.transaction(() => {
     res.lineas.forEach((r, i) => {
@@ -373,7 +398,7 @@ export function confirmarCompra(db: DB, id: number, opciones: { aceptarDiferenci
   if (dups.length && !opciones.aceptarDuplicado) throw new ErrorUsuario('Posible factura duplicada.', 409, { duplicados: dups });
   const lineas = lineasDe(db, id);
   db.transaction(() => {
-    for (const l of lineas) if (l.codigo_producto) asegurarProducto(db, l.codigo_producto, l.descripcion_original);
+    for (const l of lineas) if (l.codigo_producto) asegurarProducto(db, l.codigo_producto, l.descripcion_original, l.categoria_propuesta);
     db.prepare(`UPDATE compras SET estado_compra='confirmada', confirmada_en=?, actualizado_en=? WHERE id_compra=?`).run(ahora(), ahora(), id);
     // Registro de la compra en Invoice Manager: no hay API; queda como paso manual con los datos listos.
     registrarOperacion(db, {
