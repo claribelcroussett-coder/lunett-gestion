@@ -209,3 +209,8 @@ details summary { cursor: pointer; color: var(--oro-2); font-size: 0.85rem; }
   .lista-codigos .acciones button { width: 100%; }
   .fila-nuevo { flex-direction: column; }
 }
+
+/* Paso siguiente tras aprobar precios: buscar el código Lunett. */
+.siguiente-paso { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.siguiente-paso button { flex: 0 0 auto; }
+@media (max-width: 640px) { .siguiente-paso button { width: 100%; } }

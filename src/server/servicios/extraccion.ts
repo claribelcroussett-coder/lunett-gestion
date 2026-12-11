@@ -67,11 +67,14 @@ export function crearExtractor(c: Config): Extractor {
   if (!extraccionConfigurada(c)) return async () => ({ estado: 'pendiente_configuracion' });
   const cliente = new Anthropic({ apiKey: c.extraccion.apiKey, maxRetries: 2, timeout: 120_000 });
   return async (buf, mime) => {
+    // El servicio acepta imágenes de hasta 5 MB (codificadas). La aplicación reduce las fotos grandes antes de enviarlas.
+    if (mime.startsWith('image/') && Math.ceil(buf.length / 3) * 4 > 5 * 1024 * 1024)
+      return { estado: 'fallida', error: 'La foto es demasiado pesada para la lectura (más de 5 MB). Vuelva a subirla desde la aplicación actualizada o use una foto de menor resolución.' };
     const datos = buf.toString('base64');
     const adjunto: Anthropic.Beta.BetaContentBlockParam =
       mime === 'application/pdf'
         ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: datos } }
-        : { type: 'image', source: { type: 'base64', media_type: mime as 'image/jpeg' | 'image/png', data: datos } };
+        : { type: 'image', source: { type: 'base64', media_type: mime as 'image/jpeg' | 'image/png' | 'image/webp', data: datos } };
     try {
       const resp = await cliente.beta.messages.parse({
         model: c.extraccion.modelo,

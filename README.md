@@ -123,6 +123,10 @@ El respaldo usa la copia en caliente de SQLite (no hace falta detener la aplicac
 ### Lectura automática de facturas (Anthropic)
 `EXTRACCION_PROVEEDOR=anthropic` y `ANTHROPIC_API_KEY`. Se envía el documento y se pide un resultado estructurado. Las instrucciones prohíben inventar valores: lo ilegible vuelve vacío y marcado como dudoso. La lectura solo crea un **borrador**. Para confirmar la compra hay que revisarlo, y los datos dudosos impiden confirmar hasta corregirlos o marcarlos como revisados. Está activado el respaldo automático de modelo del servidor (`fallbacks: "default"`) para el caso de que el modelo principal rechace una petición.
 
+Las fotos tomadas con el celular que pesan mucho se reducen en el navegador antes de leerlas (lado máximo 2400 px, menos de 5 MB). Se guarda el **original intacto** y, aparte, la copia usada para la lectura; «Leer de nuevo» usa la misma copia.
+
+Para activarla en Railway: cree una clave en console.anthropic.com → **API Keys** (cuenta de Anthropic Console con saldo; es distinta de la suscripción de claude.ai), añada `EXTRACCION_PROVEEDOR=anthropic` y `ANTHROPIC_API_KEY` en **Variables** y vuelva a publicar. `EXTRACCION_MODELO` es opcional.
+
 ### WhatAlo (www.lunettstudio.com)
 - Se usa el **SDK oficial** `@whatalo/plugin-sdk` (API REST `https://api.whatalo.com/v1`, cabecera `X-API-Key`). Cree en el panel de WhatAlo una clave con permisos de lectura y escritura de productos, categorías e inventario.
 - Nunca se crea otra tienda ni se cambia la página. Los productos existentes se **vinculan** a su código Lunett y conservan su identificador y URL.
@@ -191,3 +195,15 @@ Cada línea de la compra tiene un botón **Buscar** que abre el buscador de cód
 - Si falta el precio de venta, la línea puede quedar con la **asignación pendiente**, con su motivo.
 - Los cambios quedan en el borrador hasta pulsar «Guardar».
 - Reutilizar un código no modifica su ficha. Un código nuevo crea su ficha al confirmar la compra, con la categoría elegida.
+- Al aprobar precios, las líneas con precio aprobado y sin código se señalan con «Siguiente paso: Buscar código». Nunca se asigna un código ni se confirma la compra sin que usted lo pida.
+
+### Regla de precio sugerido como en el Excel
+
+En **Configuración → Reglas por proveedor**, «Regla de precio sugerido» ofrece:
+
+- **Como el Excel, proveedor local** (MED CRYSTAL, ROEL SD 2, Valery, Piki…): costo de factura × 2 + regalo + ITBIS (solo si se confirma) + comisión de tarjeta sobre todo lo anterior y el envío por unidad. Reproduce la fila 204 de ROEL SD 2: 200 + 100 + 18 = RD$318.
+- **Como el Excel, importación** (AliExpress, Floripondia…): (costo total en pesos + regalo) × ITBIS (solo si se confirma) × (1 + tarjeta) × 2. Reproduce la fila 48 de ALIEXPRESS: (162 + 100) × 1,06 × 2 = RD$555.44.
+- **Multiplicador** (comportamiento anterior).
+
+El ITBIS del precio de venta empieza «pendiente de confirmar» y no se suma hasta que usted elija «Sumarlo». El cálculo paso a paso se ve en cada línea. El precio sugerido nunca pasa solo a precio final: hay que copiarlo o escribirlo y pulsar «Aprobar precios finales». Una regla guardada con el nombre de la hoja (por ejemplo «MED CRYSTAL») se aplica también a compras escritas de otra forma («Medcrystal»), salvo que esa forma tenga su propia regla.
+

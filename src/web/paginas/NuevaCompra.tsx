@@ -1,6 +1,6 @@
 import { useRef, useState, DragEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, subir } from '../api';
+import { api, subir, copiaParaLectura } from '../api';
 import { Cabecera, useAccion, useAviso, useDatos } from '../util';
 
 /** Carga de factura (PDF/JPG/PNG o cámara del celular) o compra manual sin documento. */
@@ -17,7 +17,10 @@ export default function NuevaCompra() {
 
   async function enviar(f: File | undefined) {
     if (!f) return;
-    const r = await ejecutar(() => subir<{ id_compra: number; mensaje: string; reutilizada: boolean; duplicados: unknown[] }>('/api/compras/factura', [f])).catch(() => undefined);
+    const r = await ejecutar(async () => {
+      const lectura = await copiaParaLectura(f);
+      return subir<{ id_compra: number; mensaje: string; reutilizada: boolean; duplicados: unknown[] }>('/api/compras/factura', [f], {}, lectura ? [{ campo: 'lectura', archivo: lectura, nombre: 'lectura.jpg' }] : []);
+    }).catch(() => undefined);
     if (!r) return;
     avisar(r.mensaje, r.duplicados.length > 0);
     ir(`/compras/${r.id_compra}`);
@@ -39,7 +42,7 @@ export default function NuevaCompra() {
       <div className="rejilla k2">
         <div className="tarjeta">
           <h2>Cargar factura</h2>
-          <p className="tenue">PDF, JPG o PNG. El original se guarda en almacenamiento privado; la lectura crea un borrador que usted revisa antes de confirmar.</p>
+          <p className="tenue">PDF, JPG o PNG (también fotos tomadas con el celular). El original se guarda en almacenamiento privado; la lectura crea un borrador que usted revisa antes de confirmar.</p>
           <div
             className={`zona-subida ${encima ? 'encima' : ''}`}
             onDragOver={(e) => {
@@ -58,7 +61,7 @@ export default function NuevaCompra() {
                 Tomar foto con el celular
               </button>
             </div>
-            <input ref={archivo} type="file" hidden accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" onChange={(e) => enviar(e.target.files?.[0])} />
+            <input ref={archivo} type="file" hidden accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => enviar(e.target.files?.[0])} />
             <input ref={camara} type="file" hidden accept="image/*" capture="environment" onChange={(e) => enviar(e.target.files?.[0])} />
           </div>
           <p className="tenue" style={{ marginTop: 10 }}>

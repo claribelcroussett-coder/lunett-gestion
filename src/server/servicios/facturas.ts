@@ -19,7 +19,15 @@ export interface ResultadoRecepcion {
  * y, si hay proveedor de lectura configurado, propone los datos extraídos.
  * Reintentar la subida del MISMO archivo no crea otra compra: devuelve la existente.
  */
-export async function recibirFactura(db: DB, almacen: AlmacenDocumentos, extractor: Extractor, buf: Buffer, nombre: string, usuarioId: number | null): Promise<ResultadoRecepcion> {
+export async function recibirFactura(
+  db: DB,
+  almacen: AlmacenDocumentos,
+  extractor: Extractor,
+  buf: Buffer,
+  nombre: string,
+  usuarioId: number | null,
+  lectura: Buffer | null = null,
+): Promise<ResultadoRecepcion> {
   const huella = sha256(buf);
   const previa = db
     .prepare(`SELECT id_compra FROM compras WHERE huella_archivo = ? AND estado_compra IN ('borrador','en_revision') ORDER BY id_compra LIMIT 1`)
@@ -35,7 +43,14 @@ export async function recibirFactura(db: DB, almacen: AlmacenDocumentos, extract
   }
   const doc = almacen.guardar(buf, nombre, 'factura', TIPOS_FACTURA, usuarioId);
   const id = crearCompra(db, { origen: 'factura', documento_original: doc.id, huella_archivo: huella, extraccion_estado: 'manual' }, usuarioId);
-  const res = await extraerEnCompra(db, extractor, id, buf, doc.mime, usuarioId);
+  // Foto grande: el celular envía además una copia reducida (JPEG) solo para leerla. El original queda intacto.
+  let paraLeer = { buf, mime: doc.mime };
+  if (lectura && doc.mime.startsWith('image/')) {
+    const dl = almacen.guardar(lectura, `lectura-${nombre}`.replace(/\.[a-z0-9]+$/i, '') + '.jpg', 'otro', ['image/jpeg'], usuarioId);
+    db.prepare('UPDATE compras SET documento_lectura = ? WHERE id_compra = ?').run(dl.id, id);
+    paraLeer = { buf: lectura, mime: dl.mime };
+  }
+  const res = await extraerEnCompra(db, extractor, id, paraLeer.buf, paraLeer.mime, usuarioId);
   const dups = buscarDuplicados(db, obtenerCompra(db, id));
   return { id_compra: id, reutilizada: false, extraccion: res.estado, mensaje: res.mensaje, duplicados: dups };
 }

@@ -4,6 +4,7 @@ import { ahora, auditar } from '../db.js';
 import { calcularCompra, CabeceraEntrada, LineaEntrada, ReglaProveedor, ResultadoCalculo, MetodoProrrateo, TratamientoImpuesto } from '../dominio/costos.js';
 import { ErrorUsuario } from './documentos.js';
 import { asegurarProducto } from './productos.js';
+import { claveProveedor } from './codigos.js';
 import { registrarOperacion } from './sync.js';
 
 export interface Compra {
@@ -100,7 +101,14 @@ export function reglaDeProveedor(db: DB, nombre: string | null): ReglaProveedor 
   const r = db
     .prepare('SELECT r.* FROM reglas_proveedor r JOIN proveedores p ON p.id = r.proveedor_id WHERE p.nombre = ? COLLATE NOCASE')
     .get(nombre) as ReglaProveedor | undefined;
-  return r ?? null;
+  if (r) return r;
+  // «Medcrystal» de una factura usa la regla de «MED CRYSTAL» del Excel (mismo nombre sin espacios ni signos).
+  const clave = claveProveedor(nombre);
+  const todas = db.prepare('SELECT p.nombre, r.* FROM reglas_proveedor r JOIN proveedores p ON p.id = r.proveedor_id').all() as (ReglaProveedor & { nombre: string })[];
+  const misma = todas.filter((x) => claveProveedor(x.nombre) === clave);
+  if (misma.length !== 1) return null;
+  const { nombre: _n, ...regla } = misma[0];
+  return regla;
 }
 
 export function asegurarProveedor(db: DB, nombre: string | null): number | null {

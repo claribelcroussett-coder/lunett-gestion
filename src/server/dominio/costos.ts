@@ -1,4 +1,5 @@
 import { D, Dec, aDecimal, decimalACentavos, repartirCentavos, redondeoComercial, formatoRD } from './dinero.js';
+import { precioSugeridoExcel, ModeloPrecio, BasePrecio, ItbisVenta } from './precioExcel.js';
 
 /**
  * Motor de costos de una compra.
@@ -27,6 +28,12 @@ export interface ReglaProveedor {
   comision_tarjeta_pct?: string | null;
   multiplicador?: string | null;
   redondeo?: string | null;
+  /** Regla de precio sugerido. Sin valor: «multiplicador» (costo total × multiplicador ÷ (1 − comisión)). */
+  modelo_precio?: ModeloPrecio | null;
+  base_precio?: BasePrecio | null;
+  regalo_precio_cent?: number | null;
+  itbis_venta?: ItbisVenta | null;
+  itbis_venta_pct?: string | null;
 }
 
 export interface CabeceraEntrada {
@@ -247,6 +254,14 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
   const comision = aDecimal(regla?.comision_tarjeta_pct);
   if (comision && (comision.lt(0) || comision.gte(100))) bloqueo('comision_invalida', 'La comisión de tarjeta debe estar entre 0 y 100 %.');
 
+  const modelo: ModeloPrecio = regla?.modelo_precio ?? 'multiplicador';
+  const esExcel = modelo === 'excel_local' || modelo === 'excel_importacion';
+  const multExcel = multiplicador && multiplicador.gt(0) ? multiplicador : new D(2);
+  const itbisVenta: ItbisVenta = regla?.itbis_venta ?? 'pendiente';
+  const itbisVentaPct = aDecimal(regla?.itbis_venta_pct) ?? new D(18);
+  if (esExcel && itbisVenta === 'pendiente')
+    alerta('itbis_venta_pendiente', 'El precio sugerido no incluye ITBIS: confirme en la regla del proveedor (Configuración) si se suma al precio de venta.');
+
   let impuestosAgregados = 0;
 
   lineas.forEach((l, i) => {
@@ -311,7 +326,26 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     r.traza.push(`Costo total unitario = ${formatoRD(total)}`);
 
     // Precio sugerido (solo si hay regla de precio). Nunca sustituye al precio aprobado.
-    if (multiplicador && multiplicador.gt(0)) {
+    if (esExcel) {
+      const costoFactura = decimalACentavos(unitOrigen.mul(tasaEfectiva));
+      const p = precioSugeridoExcel({
+        modelo: modelo as 'excel_local' | 'excel_importacion',
+        base: regla?.base_precio ?? (modelo === 'excel_local' ? 'costo_factura' : 'costo_total'),
+        multiplicador: multExcel,
+        regalo_cent: regla?.regalo_precio_cent ?? 0,
+        itbis: itbisVenta,
+        itbis_pct: itbisVentaPct,
+        tarjeta_pct: comision,
+        costo_factura_cent: costoFactura,
+        costo_neto_cent: netoUnitCent,
+        costo_total_cent: total,
+        envio_unitario_cent: envUnit,
+      });
+      const redondeado = redondeoComercial(p.cent, regla?.redondeo ?? 'ninguno');
+      r.precio_sugerido_cent = redondeado;
+      r.traza.push(...p.traza);
+      if (redondeado !== p.cent) r.traza.push(`Redondeo comercial: ${formatoRD(redondeado)}`);
+    } else if (multiplicador && multiplicador.gt(0)) {
       let base = new D(total).mul(multiplicador);
       if (comision && comision.gt(0) && comision.lt(100)) base = base.div(new D(1).sub(comision.div(100)));
       const bruto = base.toDecimalPlaces(0, D.ROUND_HALF_UP).toNumber();

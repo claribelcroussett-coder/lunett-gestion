@@ -38,7 +38,7 @@ export interface Entorno {
   ctx: Contexto;
   cookie: string;
   pedir: (metodo: string, url: string, cuerpo?: unknown, extra?: { sinCsrf?: boolean; sinCookie?: boolean }) => Promise<{ status: number; json: any; headers: Record<string, unknown>; body: string }>;
-  subir: (url: string, archivos: { nombre: string; datos: Buffer; tipo?: string }[], campos?: Record<string, string>) => Promise<{ status: number; json: any }>;
+  subir: (url: string, archivos: { nombre: string; datos: Buffer; tipo?: string; campo?: string }[], campos?: Record<string, string>) => Promise<{ status: number; json: any }>;
 }
 
 export async function crearEntorno(o: { config?: Partial<Config>; extractor?: Extractor; fetch?: typeof fetch } = {}): Promise<Entorno> {
@@ -69,7 +69,7 @@ export async function crearEntorno(o: { config?: Partial<Config>; extractor?: Ex
     const partes: Buffer[] = [];
     for (const [k, v] of Object.entries(campos)) partes.push(Buffer.from(`--${limite}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`));
     for (const a of archivos) {
-      partes.push(Buffer.from(`--${limite}\r\nContent-Disposition: form-data; name="archivo"; filename="${a.nombre}"\r\nContent-Type: ${a.tipo ?? 'application/octet-stream'}\r\n\r\n`));
+      partes.push(Buffer.from(`--${limite}\r\nContent-Disposition: form-data; name="${a.campo ?? 'archivo'}"; filename="${a.nombre}"\r\nContent-Type: ${a.tipo ?? 'application/octet-stream'}\r\n\r\n`));
       partes.push(a.datos, Buffer.from('\r\n'));
     }
     partes.push(Buffer.from(`--${limite}--\r\n`));

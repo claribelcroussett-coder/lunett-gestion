@@ -234,6 +234,14 @@ export default function CompraDetalle() {
     if (r) setDatos(r);
   }
 
+  /** Líneas con precio final aprobado que aún no tienen código ni pendiente a propósito: el paso siguiente es buscar su código. */
+  const faltaCodigo = (l: Linea) =>
+    !l.codigo_producto &&
+    (!l.codigo_pendiente_motivo || l.codigo_pendiente_motivo === 'Falta el precio de venta') &&
+    l.precio_estado === 'aprobado' &&
+    l.precio_venta_final_cent != null;
+  const paraCodigo = c.estado_compra === 'anulada' ? [] : lineas.map((l, i) => (faltaCodigo(l) ? i : -1)).filter((i) => i >= 0);
+
   const avisosLinea = (i: number) => d.calculo.avisos.filter((a) => a.linea === i);
   const avisosGenerales = d.calculo.avisos.filter((a) => a.linea === undefined);
   const inc = (l: Linea, campo: string) => (l.campos_inciertos.includes(campo) ? 'incierto' : '');
@@ -389,7 +397,14 @@ export default function CompraDetalle() {
               <p className="tenue" style={{ marginTop: 10 }}>
                 <small>
                   Se aplican las reglas del proveedor configuradas en <Link to="/configuracion">Configuración</Link>
-                  {d.regla_proveedor.multiplicador ? ` (precio sugerido: costo × ${d.regla_proveedor.multiplicador})` : ' (sin regla de precio: no se sugiere precio)'}.
+                  {d.regla_proveedor.modelo_precio === 'excel_local'
+                    ? ' (precio sugerido como en el Excel, proveedor local)'
+                    : d.regla_proveedor.modelo_precio === 'excel_importacion'
+                      ? ' (precio sugerido como en el Excel, importación)'
+                      : d.regla_proveedor.multiplicador
+                        ? ` (precio sugerido: costo × ${d.regla_proveedor.multiplicador})`
+                        : ' (sin regla de precio: no se sugiere precio)'}
+                  . Vea «Ver cálculo paso a paso» para cada línea.
                 </small>
               </p>
             )}
@@ -465,15 +480,22 @@ export default function CompraDetalle() {
                               style={{ minWidth: 80 }}
                             />
                             {c.estado_compra !== 'anulada' && (
-                              <button className="mini" title="Buscar un código existente o crear uno nuevo" onClick={() => setSelector(i)}>
+                              <button className={faltaCodigo(l) ? 'mini oro' : 'mini'} title="Buscar un código existente o crear uno nuevo" onClick={() => setSelector(i)}>
                                 Buscar
                               </button>
                             )}
                           </div>
-                          {!l.codigo_producto && l.codigo_pendiente_motivo && (
-                            <span className="chip ambar" title="Asignación dejada pendiente a propósito">
-                              Pendiente: {l.codigo_pendiente_motivo}
+                          {faltaCodigo(l) ? (
+                            <span className="chip ambar" title="El precio final ya está aprobado">
+                              Precio aprobado: falta el código
                             </span>
+                          ) : (
+                            !l.codigo_producto &&
+                            l.codigo_pendiente_motivo && (
+                              <span className="chip ambar" title="Asignación dejada pendiente a propósito">
+                                Pendiente: {l.codigo_pendiente_motivo}
+                              </span>
+                            )
                           )}
                           {l.categoria_propuesta && <div className="tenue"><small>{l.categoria_propuesta}</small></div>}
                         </td>
@@ -588,6 +610,16 @@ export default function CompraDetalle() {
                 </button>
               )}
             </div>
+            {paraCodigo.length > 0 && (
+              <div className="aviso info siguiente-paso">
+                <span>
+                  <strong>Siguiente paso:</strong> {paraCodigo.length === 1 ? 'la línea' : 'las líneas'} {paraCodigo.map((i) => i + 1).join(', ')} {paraCodigo.length === 1 ? 'tiene' : 'tienen'} precio aprobado y todavía no {paraCodigo.length === 1 ? 'tiene' : 'tienen'} código Lunett. {paraCodigo.length === 1 ? 'Compárela' : 'Compárelas'} con los artículos del mismo proveedor, categoría, costo y precio.
+                </span>
+                <button className="oro" onClick={() => setSelector(paraCodigo[0])}>
+                  Buscar código (línea {paraCodigo[0] + 1})
+                </button>
+              </div>
+            )}
             <p className="tenue">
               <small>El precio sugerido nunca sustituye al final por sí solo: haga clic en él para copiarlo y apruébelo. Cambiar un precio no vuelve a registrar la compra ni toca el inventario.</small>
             </p>

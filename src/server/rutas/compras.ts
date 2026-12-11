@@ -115,10 +115,19 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
       .all(...vals);
   });
 
-  /** Subida de factura (PDF/JPG/PNG o foto desde el celular). */
+  /** Subida de factura (PDF/JPG/PNG o foto desde el celular), con copia reducida opcional para la lectura. */
   app.post('/api/compras/factura', async (req) => {
-    const { buf, nombre } = await leerArchivo(req);
-    return recibirFactura(ctx.db, ctx.almacen, ctx.extractor, buf, nombre, usuarioId(req));
+    let original: { buf: Buffer; nombre: string } | null = null;
+    let lectura: Buffer | null = null;
+    for await (const parte of req.parts({ limits: { fileSize: 25 * 1024 * 1024, files: 2 } })) {
+      if (parte.type !== 'file') continue;
+      const buf = await parte.toBuffer();
+      if (parte.file.truncated) throw new ErrorUsuario('El archivo supera el máximo de 25 MB.');
+      if (parte.fieldname === 'lectura') lectura = buf;
+      else if (!original) original = { buf, nombre: parte.filename || 'factura' };
+    }
+    if (!original) throw new ErrorUsuario('No se recibió ningún archivo.');
+    return recibirFactura(ctx.db, ctx.almacen, ctx.extractor, original.buf, original.nombre, usuarioId(req), lectura);
   });
 
   /** Compra manual sin documento. */
@@ -150,7 +159,8 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
     const c = obtenerCompra(ctx.db, id);
     if (!c.documento_original) throw new ErrorUsuario('Esta compra no tiene documento original.');
     if (!['borrador', 'en_revision'].includes(c.estado_compra)) throw new ErrorUsuario('Solo se puede leer de nuevo una compra en revisión.', 409);
-    const doc = ctx.almacen.obtener(c.documento_original)!;
+    const lecturaId = (ctx.db.prepare('SELECT documento_lectura FROM compras WHERE id_compra = ?').get(id) as { documento_lectura: string | null }).documento_lectura;
+    const doc = ctx.almacen.obtener(lecturaId ?? c.documento_original)!;
     const r = await extraerEnCompra(ctx.db, ctx.extractor, id, ctx.almacen.leer(doc), doc.mime, usuarioId(req));
     return { ...detalleCompra(ctx, id), mensaje: r.mensaje };
   });
@@ -205,7 +215,7 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
   app.get('/api/codigos/categorias', async () => categoriasConocidas(ctx.db));
 
   app.get('/api/proveedores', async () =>
-    ctx.db.prepare('SELECT p.*, r.descuento_pct, r.tasa_cambio_dop, r.metodo_envio, r.empaque_unitario_cent, r.otros_unitarios_cent, r.impuesto_tratamiento, r.impuesto_pct, r.comision_tarjeta_pct, r.multiplicador, r.redondeo FROM proveedores p LEFT JOIN reglas_proveedor r ON r.proveedor_id = p.id ORDER BY p.nombre').all(),
+    ctx.db.prepare('SELECT p.*, r.descuento_pct, r.tasa_cambio_dop, r.metodo_envio, r.empaque_unitario_cent, r.otros_unitarios_cent, r.impuesto_tratamiento, r.impuesto_pct, r.comision_tarjeta_pct, r.multiplicador, r.redondeo, r.modelo_precio, r.base_precio, r.regalo_precio_cent, r.itbis_venta, r.itbis_venta_pct FROM proveedores p LEFT JOIN reglas_proveedor r ON r.proveedor_id = p.id ORDER BY p.nombre').all(),
   );
 
   app.put('/api/proveedores/:id/reglas', async (req) => {
@@ -222,6 +232,11 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
         comision_tarjeta_pct: decimalTxt,
         multiplicador: decimalTxt,
         redondeo: z.enum(['ninguno', 'arriba_1', 'arriba_5', 'arriba_10', 'arriba_50', 'arriba_100']).optional(),
+        modelo_precio: z.enum(['multiplicador', 'excel_local', 'excel_importacion']).nullable().optional(),
+        base_precio: z.enum(['costo_factura', 'costo_neto', 'costo_total']).nullable().optional(),
+        regalo_precio_cent: cent,
+        itbis_venta: z.enum(['pendiente', 'sumar', 'no_sumar']).nullable().optional(),
+        itbis_venta_pct: decimalTxt,
         moneda_defecto: z.string().regex(/^[A-Za-z]{3}$/).optional(),
       })
       .strict()
@@ -231,10 +246,11 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
     if (moneda_defecto) ctx.db.prepare('UPDATE proveedores SET moneda_defecto = ? WHERE id = ?').run(moneda_defecto.toUpperCase(), id);
     ctx.db
       .prepare(
-        `INSERT INTO reglas_proveedor (proveedor_id, descuento_pct, tasa_cambio_dop, metodo_envio, empaque_unitario_cent, otros_unitarios_cent, impuesto_tratamiento, impuesto_pct, comision_tarjeta_pct, multiplicador, redondeo, actualizado_en)
-         VALUES (@id, @descuento_pct, @tasa_cambio_dop, @metodo_envio, @empaque_unitario_cent, @otros_unitarios_cent, @impuesto_tratamiento, @impuesto_pct, @comision_tarjeta_pct, @multiplicador, @redondeo, @ahora)
+        `INSERT INTO reglas_proveedor (proveedor_id, descuento_pct, tasa_cambio_dop, metodo_envio, empaque_unitario_cent, otros_unitarios_cent, impuesto_tratamiento, impuesto_pct, comision_tarjeta_pct, multiplicador, redondeo, modelo_precio, base_precio, regalo_precio_cent, itbis_venta, itbis_venta_pct, actualizado_en)
+         VALUES (@id, @descuento_pct, @tasa_cambio_dop, @metodo_envio, @empaque_unitario_cent, @otros_unitarios_cent, @impuesto_tratamiento, @impuesto_pct, @comision_tarjeta_pct, @multiplicador, @redondeo, @modelo_precio, @base_precio, @regalo_precio_cent, @itbis_venta, @itbis_venta_pct, @ahora)
          ON CONFLICT(proveedor_id) DO UPDATE SET descuento_pct=@descuento_pct, tasa_cambio_dop=@tasa_cambio_dop, metodo_envio=@metodo_envio, empaque_unitario_cent=@empaque_unitario_cent,
-         otros_unitarios_cent=@otros_unitarios_cent, impuesto_tratamiento=@impuesto_tratamiento, impuesto_pct=@impuesto_pct, comision_tarjeta_pct=@comision_tarjeta_pct, multiplicador=@multiplicador, redondeo=@redondeo, actualizado_en=@ahora`,
+         otros_unitarios_cent=@otros_unitarios_cent, impuesto_tratamiento=@impuesto_tratamiento, impuesto_pct=@impuesto_pct, comision_tarjeta_pct=@comision_tarjeta_pct, multiplicador=@multiplicador, redondeo=@redondeo,
+         modelo_precio=@modelo_precio, base_precio=@base_precio, regalo_precio_cent=@regalo_precio_cent, itbis_venta=@itbis_venta, itbis_venta_pct=@itbis_venta_pct, actualizado_en=@ahora`,
       )
       .run({
         id,
@@ -248,6 +264,11 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
         comision_tarjeta_pct: regla.comision_tarjeta_pct ?? null,
         multiplicador: regla.multiplicador ?? null,
         redondeo: regla.redondeo ?? 'ninguno',
+        modelo_precio: regla.modelo_precio ?? null,
+        base_precio: regla.base_precio ?? null,
+        regalo_precio_cent: regla.regalo_precio_cent ?? null,
+        itbis_venta: regla.itbis_venta ?? null,
+        itbis_venta_pct: regla.itbis_venta_pct ?? null,
         ahora: new Date().toISOString(),
       });
     return { ok: true };

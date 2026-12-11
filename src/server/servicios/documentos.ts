@@ -32,7 +32,7 @@ export function detectarTipo(buf: Buffer, nombre: string): { mime: string; ext: 
   return null;
 }
 
-export const TIPOS_FACTURA = ['application/pdf', 'image/jpeg', 'image/png'];
+export const TIPOS_FACTURA = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 export const TIPOS_FOTO = ['image/jpeg', 'image/png', 'image/webp'];
 export const TIPOS_HOJA = ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/csv'];
 

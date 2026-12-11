@@ -16,6 +16,27 @@ interface Proveedor {
   comision_tarjeta_pct: string | null;
   multiplicador: string | null;
   redondeo: string | null;
+  modelo_precio: string | null;
+  base_precio: string | null;
+  regalo_precio_cent: number | null;
+  itbis_venta: string | null;
+  itbis_venta_pct: string | null;
+}
+
+const MODELOS: Record<string, string> = {
+  excel_local: 'Como el Excel, proveedor local',
+  excel_importacion: 'Como el Excel, importación',
+  multiplicador: 'Costo total × multiplicador',
+};
+
+/** Resumen legible de la regla de precio. */
+function resumenRegla(p: Proveedor): string {
+  const t = p.comision_tarjeta_pct ? ` + tarjeta ${p.comision_tarjeta_pct} %` : '';
+  const itbis = p.itbis_venta === 'sumar' ? ` + ITBIS ${p.itbis_venta_pct ?? '18'} %` : p.itbis_venta === 'no_sumar' ? ' (sin ITBIS)' : ' (ITBIS sin confirmar)';
+  const m = p.multiplicador ?? '2';
+  if (p.modelo_precio === 'excel_local') return `precio sugerido = costo × ${m}${p.regalo_precio_cent ? ' + regalo' : ''}${itbis}${t}`;
+  if (p.modelo_precio === 'excel_importacion') return `precio sugerido = (costo + envío${p.regalo_precio_cent ? ' + regalo' : ''})${itbis}${t} × ${m}`;
+  return p.multiplicador ? `precio sugerido = costo × ${p.multiplicador}` : 'sin regla de precio';
 }
 
 const dec = (t: string) => {
@@ -33,7 +54,7 @@ function ReglaProveedor({ p, alGuardar }: { p: Proveedor; alGuardar: () => void 
       <summary style={{ fontSize: '1.05rem', color: 'var(--negro)' }}>
         <strong>{p.nombre}</strong>{' '}
         <span className="tenue" style={{ fontSize: '0.85rem' }}>
-          {p.multiplicador ? `precio sugerido = costo × ${p.multiplicador}` : 'sin regla de precio'}
+          {resumenRegla(p)}
           {p.impuesto_tratamiento ? ` · impuestos: ${p.impuesto_tratamiento}` : ''}
         </span>
       </summary>
@@ -82,13 +103,66 @@ function ReglaProveedor({ p, alGuardar }: { p: Proveedor; alGuardar: () => void 
             <input inputMode="decimal" value={r.impuesto_pct ?? ''} onChange={(e) => set('impuesto_pct', dec(e.target.value))} />
           </label>
         )}
+        <label className="campo ancho">
+          <span>Regla de precio sugerido</span>
+          <select
+            value={r.modelo_precio ?? (r.multiplicador ? 'multiplicador' : '')}
+            onChange={(e) => {
+              const m = e.target.value || null;
+              setR({
+                ...r,
+                modelo_precio: m,
+                // Valores de partida tomados de las fórmulas del Excel; puede cambiarlos antes de guardar.
+                ...(m === 'excel_local' ? { base_precio: r.base_precio ?? 'costo_factura', multiplicador: r.multiplicador ?? '2', itbis_venta: r.itbis_venta ?? 'pendiente', itbis_venta_pct: r.itbis_venta_pct ?? '18' } : {}),
+                ...(m === 'excel_importacion' ? { base_precio: r.base_precio ?? 'costo_total', multiplicador: r.multiplicador ?? '2', itbis_venta: r.itbis_venta ?? 'pendiente', itbis_venta_pct: r.itbis_venta_pct ?? '18' } : {}),
+              });
+            }}
+          >
+            <option value="">Sin regla: no sugerir precio</option>
+            {Object.entries(MODELOS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        {(r.modelo_precio === 'excel_local' || r.modelo_precio === 'excel_importacion') && (
+          <>
+            <label className="campo">
+              <span>Parte del costo</span>
+              <select value={r.base_precio ?? ''} onChange={(e) => set('base_precio', e.target.value)}>
+                <option value="costo_factura">Costo de factura (antes de descuento)</option>
+                <option value="costo_neto">Costo neto (con descuento)</option>
+                <option value="costo_total">Costo total (con envío y empaque)</option>
+              </select>
+            </label>
+            <label className="campo">
+              <span>Regalo por unidad (RD$)</span>
+              <CampoPesos valor={r.regalo_precio_cent} onCambio={(v) => set('regalo_precio_cent', v)} />
+            </label>
+            <label className="campo">
+              <span>ITBIS en el precio de venta</span>
+              <select value={r.itbis_venta ?? 'pendiente'} onChange={(e) => set('itbis_venta', e.target.value)} className={(r.itbis_venta ?? 'pendiente') === 'pendiente' ? 'incierto' : ''}>
+                <option value="pendiente">Sin confirmar (no se suma)</option>
+                <option value="sumar">Sumar ITBIS</option>
+                <option value="no_sumar">No sumar</option>
+              </select>
+            </label>
+            {r.itbis_venta === 'sumar' && (
+              <label className="campo">
+                <span>% de ITBIS</span>
+                <input inputMode="decimal" value={r.itbis_venta_pct ?? '18'} onChange={(e) => set('itbis_venta_pct', dec(e.target.value))} />
+              </label>
+            )}
+          </>
+        )}
         <label className="campo">
           <span>Comisión de tarjeta %</span>
           <input inputMode="decimal" value={r.comision_tarjeta_pct ?? ''} onChange={(e) => set('comision_tarjeta_pct', dec(e.target.value))} />
         </label>
         <label className="campo">
           <span>Multiplicador de precio</span>
-          <input inputMode="decimal" placeholder="Vacío = no sugerir" value={r.multiplicador ?? ''} onChange={(e) => set('multiplicador', dec(e.target.value))} />
+          <input inputMode="decimal" placeholder={r.modelo_precio?.startsWith('excel') ? '2' : 'Vacío = no sugerir'} value={r.multiplicador ?? ''} onChange={(e) => set('multiplicador', dec(e.target.value))} />
         </label>
         <label className="campo">
           <span>Redondeo comercial</span>
@@ -103,7 +177,14 @@ function ReglaProveedor({ p, alGuardar }: { p: Proveedor; alGuardar: () => void 
         </label>
       </div>
       <p className="tenue">
-        <small>Precio sugerido = costo total unitario × multiplicador ÷ (1 − comisión de tarjeta), con redondeo. Solo es una sugerencia: el precio final siempre lo aprueba usted. No hay margen universal.</small>
+        <small>
+          {r.modelo_precio === 'excel_local'
+            ? 'Como en sus hojas de proveedores locales: costo × multiplicador + regalo + ITBIS (si lo confirma) + tarjeta sobre (precio + regalo + ITBIS + envío).'
+            : r.modelo_precio === 'excel_importacion'
+              ? 'Como en sus hojas de importación: (costo total + regalo) × ITBIS (si lo confirma) × (1 + tarjeta) × multiplicador.'
+              : 'Precio sugerido = costo total unitario × multiplicador ÷ (1 − comisión de tarjeta), con redondeo.'}{' '}
+          Solo es una sugerencia: el precio final siempre lo aprueba usted. No hay margen universal.
+        </small>
       </p>
       <div className="acciones">
         <button
@@ -123,6 +204,11 @@ function ReglaProveedor({ p, alGuardar }: { p: Proveedor; alGuardar: () => void 
                   comision_tarjeta_pct: r.comision_tarjeta_pct,
                   multiplicador: r.multiplicador,
                   redondeo: r.redondeo ?? 'ninguno',
+                  modelo_precio: r.modelo_precio,
+                  base_precio: r.base_precio,
+                  regalo_precio_cent: r.regalo_precio_cent,
+                  itbis_venta: r.itbis_venta,
+                  itbis_venta_pct: r.itbis_venta_pct,
                   ...(r.moneda_defecto ? { moneda_defecto: r.moneda_defecto } : {}),
                 }),
               'Reglas guardadas. Se aplican a las compras no confirmadas al recalcular.',
