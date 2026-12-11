@@ -180,7 +180,7 @@ export function crearCompra(db: DB, datos: DatosCabecera & { origen: Compra['ori
   const r = db
     .prepare(
       `INSERT INTO compras (proveedor, proveedor_id, numero_factura, fecha_compra, moneda, origen, documento_original, huella_archivo, extraccion_estado, estado_compra, empaque_separado, formula_precio)
-       VALUES (?,?,?,?,?,?,?,?,?, 'borrador', 1, 2)`,
+       VALUES (?,?,?,?,?,?,?,?,?, 'borrador', 1, 3)`,
     )
     .run(
       datos.proveedor ?? null,
@@ -360,7 +360,7 @@ function cabeceraEntrada(c: Compra): CabeceraEntrada {
     impuesto_venta_pct: c.impuesto_venta_pct,
     // Compras creadas antes del cambio (valor vacío) conservan el criterio anterior: empaque dentro del costo.
     empaque_separado: c.empaque_separado === 1,
-    // Compras nuevas (2): costo = solo neto; envío y empaque aparte. Las anteriores conservan su fórmula.
+    // Compras nuevas (3): costo = neto + impuesto de compra no incluido; envío y empaque aparte. Las anteriores conservan su fórmula.
     formula_precio: c.formula_precio,
   };
 }
@@ -512,10 +512,10 @@ export function anularCompra(db: DB, id: number, motivo: string, usuarioId: numb
 export function usarFormulaVigente(db: DB, id: number, usuarioId: number | null): ResultadoCalculo {
   const c = obtenerCompra(db, id);
   if (!EDITABLE.has(c.estado_compra)) throw new ErrorUsuario('Solo se puede cambiar la fórmula de un borrador. Las compras confirmadas conservan sus costos.', 409);
-  if (c.formula_precio === 2) return recalcular(db, id, false);
+  if (c.formula_precio === 3) return recalcular(db, id, false);
   let res!: ResultadoCalculo;
   db.transaction(() => {
-    db.prepare('UPDATE compras SET formula_precio = 2, empaque_separado = 1, actualizado_en = ? WHERE id_compra = ?').run(ahora(), id);
+    db.prepare('UPDATE compras SET formula_precio = 3, empaque_separado = 1, actualizado_en = ? WHERE id_compra = ?').run(ahora(), id);
     res = recalcular(db, id, true);
   })();
   auditar(db, usuarioId, 'compra.formula_vigente', 'compra', id, { antes: { formula_precio: c.formula_precio, empaque_separado: c.empaque_separado } });

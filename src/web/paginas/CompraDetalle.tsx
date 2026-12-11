@@ -43,7 +43,9 @@ interface Linea {
     impuesto_cent: number;
     empaque_cent: number;
     sugerido_cent: number;
-    formula?: 1 | 2;
+    formula?: 1 | 2 | 3;
+    impuesto_compra_cent?: number;
+    costo_cent?: number;
   } | null;
 }
 interface Aviso {
@@ -170,6 +172,24 @@ export default function CompraDetalle() {
 
   if (!d) return <Cargando error={error} />;
   const c = d.compra;
+  const f3 = c.formula_precio === 3;
+  const BotonFormula = () => (
+    <div className="aviso alerta">
+      Este borrador conserva la fórmula con la que se creó. La fórmula vigente es: costo = neto + impuesto de compra no incluido; base = costo × 2; sugerido = base + envío + empaque + % tarjeta y % impuesto para precio sobre la base.
+      <div className="acciones">
+        <button
+          disabled={ocupado || sucio}
+          onClick={async () => {
+            if (!confirm('¿Usar la fórmula vigente en este borrador?\n\nCosto unitario = neto + impuesto de compra no incluido.\nBase = costo × 2.\nSugerido = base + envío + empaque + % tarjeta y % impuesto para precio sobre la base.\n\nSe recalcula con los datos guardados. Los precios finales no cambian y no se vuelve a leer la factura.')) return;
+            const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/formula-vigente`)).catch(() => undefined);
+            if (r) setDatos(r);
+          }}
+        >
+          Usar la fórmula vigente en este borrador
+        </button>
+      </div>
+    </div>
+  );
   const editable = EDITABLE.has(c.estado_compra);
   const confirmada = c.estado_compra === 'confirmada' || c.estado_compra === 'referencia_historica';
   const mon = (cab.moneda || 'DOP').toUpperCase();
@@ -381,29 +401,33 @@ export default function CompraDetalle() {
                 <CampoPesos valor={cab.descuento_general_cent ?? 0} disabled={!editable} onCambio={(v) => cambiarCab('descuento_general_cent', v ?? 0)} />
               </label>
               <label className="campo">
-                <span>Impuestos en factura ({mon})</span>
+                <span>{f3 ? `Impuesto de compra en la factura (${mon})` : `Impuestos en factura (${mon})`}</span>
                 <CampoPesos valor={cab.impuestos_factura_cent ?? null} disabled={!editable} onCambio={(v) => cambiarCab('impuestos_factura_cent', v)} />
               </label>
               <label className="campo">
                 <span title="Todo lo pagado: mercancía, impuestos, envío y otros cargos">Total pagado, todo incluido ({mon})</span>
                 <CampoPesos valor={cab.total_pagado_cent ?? null} disabled={!editable} onCambio={(v) => cambiarCab('total_pagado_cent', v)} />
               </label>
+              {(!f3 || (c.otros_cargos_cent ?? 0) !== 0) && (
+                <label className="campo">
+                  <span>Otros cargos (RD$)</span>
+                  <CampoPesos valor={cab.otros_cargos_cent ?? 0} disabled={!editable} onCambio={(v) => cambiarCab('otros_cargos_cent', v ?? 0)} />
+                  {f3 && <small className="tenue">Sin función en la fórmula vigente: solo cuenta en el cuadre del total pagado.</small>}
+                </label>
+              )}
               <label className="campo">
-                <span>Otros cargos (RD$)</span>
-                <CampoPesos valor={cab.otros_cargos_cent ?? 0} disabled={!editable} onCambio={(v) => cambiarCab('otros_cargos_cent', v ?? 0)} />
-              </label>
-              <label className="campo">
-                <span>Impuestos (ITBIS)</span>
+                <span>{f3 ? 'Impuesto de compra del proveedor' : 'Impuestos (ITBIS)'}</span>
                 <select value={cab.impuesto_tratamiento ?? 'pendiente'} disabled={!editable} onChange={(e) => cambiarCab('impuesto_tratamiento', e.target.value)} className={cab.impuesto_tratamiento === 'pendiente' ? 'incierto' : ''}>
                   <option value="pendiente">Por confirmar</option>
-                  <option value="incluido">Incluidos en los precios</option>
+                  <option value="incluido">{f3 ? 'Incluido en el precio facturado' : 'Incluidos en los precios'}</option>
                   <option value="no_aplica">No aplica</option>
-                  <option value="agregar">Sumar al costo</option>
+                  <option value="agregar">{f3 ? 'Cobrado aparte: sumar al costo' : 'Sumar al costo'}</option>
                 </select>
+                {f3 && cab.impuesto_tratamiento === 'agregar' && <small className="tenue">Se reparte entre los productos por valor neto, una sola vez. Use el importe de la factura o, si no lo tiene, el %.</small>}
               </label>
               {cab.impuesto_tratamiento === 'agregar' && (
                 <label className="campo">
-                  <span>% de impuesto</span>
+                  <span>{f3 ? '% impuesto de compra (si no hay importe)' : '% de impuesto'}</span>
                   <input inputMode="decimal" value={cab.impuesto_pct ?? ''} disabled={!editable} onChange={(e) => cambiarCab('impuesto_pct', decimal(e.target.value))} />
                 </label>
               )}
@@ -436,31 +460,24 @@ export default function CompraDetalle() {
 
           <div className="tarjeta">
             <h2>Precio sugerido de esta factura</h2>
-            {c.formula_precio === 2 ? (
+            {f3 ? (
+              <p className="tenue">
+                <small>
+                  <strong>Costo unitario</strong> = costo neto de compra + impuesto de compra del proveedor que no esté ya incluido. <strong>Base</strong> = costo unitario × 2. <strong>Sugerido</strong> = base + envío por unidad + empaque por unidad + base × % tarjeta + base × % impuesto para precio sugerido. Sin redondeo: usted ajusta y aprueba el precio final. El % impuesto para precio sugerido no aumenta el costo, el inventario ni lo pagado al proveedor. El envío y el empaque no aumentan el costo del inventario; el envío sí cuenta en el total pagado, el empaque no.
+                </small>
+              </p>
+            ) : c.formula_precio === 2 ? (
+              <>
+              {editable && <BotonFormula />}
               <p className="tenue">
                 <small>
                   <strong>Costo del producto</strong> = solo el costo neto de compra. <strong>Base</strong> = costo neto × 2. <strong>Sugerido</strong> = base + envío por unidad + empaque por unidad + base × % impuesto + base × % tarjeta. Sin redondeo: usted ajusta y aprueba el precio final. El envío y el empaque no aumentan el costo del inventario. El envío sí cuenta en el total pagado de la factura; el empaque no, y no crea gastos.
                 </small>
               </p>
+              </>
             ) : (
               <>
-                {editable && (
-                  <div className="aviso alerta">
-                    Este borrador se creó antes de la fórmula vigente y conserva la anterior (el envío forma parte del costo).
-                    <div className="acciones">
-                      <button
-                        disabled={ocupado || sucio}
-                        onClick={async () => {
-                          if (!confirm('¿Usar la fórmula vigente en este borrador?\n\nCosto del producto = solo costo neto.\nSugerido = neto × 2 + envío + empaque + % impuesto y % tarjeta sobre la base.\n\nSe recalculan los costos y sugeridos con los datos guardados. Los precios finales no cambian y no se vuelve a leer la factura.')) return;
-                          const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/formula-vigente`)).catch(() => undefined);
-                          if (r) setDatos(r);
-                        }}
-                      >
-                        Usar la fórmula vigente en este borrador
-                      </button>
-                    </div>
-                  </div>
-                )}
+                {editable && <BotonFormula />}
             <p className="tenue">
               <small>
                 <strong>Costo unitario</strong> = costo neto + envío por unidad (sin empaque). <strong>Base</strong> = costo unitario × 2. <strong>Sugerido</strong> = base + base × % tarjeta + base × % impuesto + empaque por unidad. Sin redondeo: usted ajusta y aprueba el precio final. El empaque es solo una referencia para el precio: no suma al costo del inventario, al total de la factura ni a su cuadre, y no crea gastos.
@@ -490,7 +507,7 @@ export default function CompraDetalle() {
                 <input inputMode="decimal" placeholder="0" value={cab.tarjeta_pct ?? ''} disabled={!editable} onChange={(e) => cambiarCab('tarjeta_pct', decimal(e.target.value))} />
               </label>
               <label className="campo">
-                <span>% impuesto</span>
+                <span>% impuesto para precio sugerido</span>
                 <input inputMode="decimal" placeholder="0" value={cab.impuesto_venta_pct ?? ''} disabled={!editable} onChange={(e) => cambiarCab('impuesto_venta_pct', decimal(e.target.value))} />
               </label>
             </div>
@@ -512,7 +529,34 @@ export default function CompraDetalle() {
                         </strong>
                         <span className="tenue">{l.codigo_producto || 'código pendiente'}</span>
                       </div>
-                      {l.desglose_precio.formula === 2 ? (
+                      {l.desglose_precio.formula === 3 ? (
+                      <dl>
+                        <dt>Costo neto de compra</dt>
+                        <dd>{rd(l.desglose_precio.neto_cent)}</dd>
+                        {(l.desglose_precio.impuesto_compra_cent ?? 0) !== 0 && (
+                          <>
+                            <dt>+ Impuesto de compra</dt>
+                            <dd>{rd(l.desglose_precio.impuesto_compra_cent)}</dd>
+                          </>
+                        )}
+                        <dt>Costo unitario</dt>
+                        <dd>{rd(l.desglose_precio.costo_cent)}</dd>
+                        <dt>Base (costo × 2)</dt>
+                        <dd>{rd(l.desglose_precio.base_cent)}</dd>
+                        <dt>+ Envío por unidad (aparte)</dt>
+                        <dd>{rd(l.desglose_precio.envio_unitario_cent)}</dd>
+                        <dt>+ Empaque (aparte)</dt>
+                        <dd>{rd(l.desglose_precio.empaque_cent)}</dd>
+                        <dt>+ Tarjeta {l.desglose_precio.tarjeta_pct} %</dt>
+                        <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
+                        <dt>+ Impuesto para precio {l.desglose_precio.impuesto_pct} %</dt>
+                        <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
+                        <dt className="total">Sugerido</dt>
+                        <dd className="total">{rd(l.desglose_precio.sugerido_cent)}</dd>
+                        <dt>Precio final</dt>
+                        <dd>{l.precio_venta_final_cent != null ? `${rd(l.precio_venta_final_cent)}${l.precio_estado === 'aprobado' ? ' ✓ aprobado' : ''}` : 'sin aprobar'}</dd>
+                      </dl>
+                      ) : l.desglose_precio.formula === 2 ? (
                       <dl>
                         <dt>Costo neto (costo)</dt>
                         <dd>{rd(l.desglose_precio.neto_cent)}</dd>
@@ -588,7 +632,7 @@ export default function CompraDetalle() {
                     {cab.metodo_prorrateo === 'manual' && <th className="num">Envío línea RD$</th>}
                     <th className="num">Neto unit.</th>
                     <th className="num">Envío unit.</th>
-                    <th className="num" title={c.formula_precio === 2 ? 'Solo costo neto: sin envío ni empaque' : 'Costo neto + envío. No incluye empaque'}>{c.formula_precio === 2 ? 'Costo unit. (neto)' : 'Costo unit. (sin empaque)'}</th>
+                    <th className="num" title={f3 ? 'Costo neto + impuesto de compra no incluido. Sin envío ni empaque' : c.formula_precio === 2 ? 'Solo costo neto: sin envío ni empaque' : 'Costo neto + envío. No incluye empaque'}>{f3 ? 'Costo unit.' : c.formula_precio === 2 ? 'Costo unit. (neto)' : 'Costo unit. (sin empaque)'}</th>
                     <th className="num">Sugerido</th>
                     <th className="num">Precio final aprobado</th>
                     {editable && <th></th>}

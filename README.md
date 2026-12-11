@@ -2,6 +2,8 @@
 
 Aplicación privada de Lunett Studio para cargar facturas de compra, calcular costos con trazabilidad, aprobar precios y llevar esos datos al Excel de inventario, a Simple Invoice Manager y a la tienda www.lunettstudio.com (WhatAlo).
 
+Para retomar el trabajo, lea `CONTINUIDAD.md`: reglas que no se pueden romper, fórmulas vigentes y pendientes.
+
 - **Servidor:** Node.js 22 + TypeScript, Fastify, SQLite (archivo duradero, modo WAL), documentos privados en disco.
 - **Interfaz:** React en español, adaptable a celular y computadora.
 - **Dinero:** importes en centavos enteros y aritmética decimal (`decimal.js`); los repartos cuadran al centavo.
@@ -200,15 +202,30 @@ Cada línea de la compra tiene un botón **Buscar** que abre el buscador de cód
 
 ### Precio sugerido de cada factura
 
-En cada compra, la sección **«Precio sugerido de esta factura»** guarda en esa factura: envío total y su reparto, empaque por unidad, % de tarjeta y % de impuesto (todos aceptan cero). Para cada producto, aunque su código esté pendiente:
+En cada compra, la sección **«Precio sugerido de esta factura»** guarda en esa factura: envío total y su reparto, empaque por unidad, % de tarjeta y **% impuesto para precio sugerido** (todos aceptan cero). Para cada producto, aunque su código esté pendiente (fórmula vigente, versión 3):
 
-- **Costo del producto** = solo el costo neto de compra (más el impuesto de compra únicamente si la factura no lo incluye y se marcó «agregar»)
-- **Base** = costo neto × 2
-- **Precio sugerido** = base + envío por unidad repartido + empaque por unidad + base × % impuesto + base × % tarjeta
+- **Costo unitario** = costo neto de compra + impuesto de compra del proveedor que no esté ya incluido
+- **Base** = costo unitario × 2
+- **Precio sugerido** = base + envío por unidad + empaque por unidad + base × % tarjeta + base × % impuesto para precio sugerido
 
-Esta es la fórmula vigente: se usa en las compras creadas desde este cambio. El envío y el empaque se guardan aparte y no aumentan el costo del inventario. El envío sí cuenta en el total pagado y en el cuadre de la factura; el empaque no. Los «otros cargos» tampoco entran en el costo ni en el sugerido.
+Dos impuestos distintos:
 
-Las compras anteriores conservan la fórmula con la que se registraron (base = (neto + envío) × 2 y costo = neto + envío). Un borrador anterior pasa a la fórmula vigente solo si usted toca «Usar la fórmula vigente en este borrador»: se recalculan sus costos y sugeridos con los datos guardados, sin volver a leer la factura, y los precios finales no cambian. Las compras confirmadas no se pueden cambiar.
+1. **Impuesto de compra del proveedor** (cabecera de la compra): forma parte del costo. «Incluido en el precio facturado»: no se suma otra vez. «Cobrado aparte: sumar al costo»: el importe de la factura se reparte entre los productos por valor neto, al centavo y una sola vez (si no hay importe, se usa el %). Cuenta en el total pagado y su cuadre.
+2. **% impuesto para precio sugerido** (sección de precio): solo para calcular el sugerido. No aumenta el costo, el inventario ni lo pagado al proveedor.
+
+El envío y el empaque se guardan aparte y no aumentan el costo del inventario. El envío cuenta en el total pagado; el empaque no.
+
+**Otros cargos:** importe en pesos que se reparte con el mismo método que el envío. En las compras anteriores se sumaba al costo unitario; en las fórmulas 2 y 3 no entra en el costo ni en el sugerido. En todas las compras cuenta en el cuadre del total pagado. Como no tiene una función definida en la fórmula vigente, en las compras nuevas el campo está oculto mientras valga cero; un valor guardado se conserva y se muestra.
+
+**Versiones de la fórmula** (columna `compras.formula_precio`; cada compra conserva la suya):
+
+| Versión | Compras | Costo unitario | Base | Sugerido |
+|---|---|---|---|---|
+| vacía | anteriores | neto + envío + otros (+ empaque si se registró así) + impuesto agregado | (neto + envío) × 2 | base + % tarjeta + % impuesto + empaque |
+| 2 | creadas entre el 11 y el 12/12/2026 | neto + impuesto agregado | neto × 2 | base + envío + empaque + porcentajes |
+| 3 | nuevas (vigente) | neto + impuesto de compra no incluido | costo × 2 | base + envío + empaque + porcentajes |
+
+Un borrador anterior pasa a la fórmula vigente solo si usted toca «Usar la fórmula vigente en este borrador»: se recalcula con los datos guardados, sin volver a leer la factura, y los precios finales no cambian. Las compras confirmadas no se pueden cambiar.
 
 Ambos porcentajes van sobre la misma base. No hay redondeo comercial; solo se lleva al centavo. «Guardar y recalcular» actualiza los sugeridos y muestra el desglose por producto, sin volver a leer la factura. Los precios finales aprobados y los escritos sin aprobar se conservan.
 

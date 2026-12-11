@@ -61,7 +61,11 @@ export interface CabeceraEntrada {
   impuesto_venta_pct?: string | null;
   /** Verdadero en compras creadas con la regla nueva: el empaque no forma parte del costo. */
   empaque_separado?: boolean;
-  /** 2 = fórmula vigente: costo = solo neto; envío y empaque aparte, sumados al precio sugerido. */
+  /**
+   * Fórmula de cada compra (no se cambia sola):
+   *  vacío = anterior (costo = neto + envío + otros [+ empaque]); 2 = costo = neto, base = neto × 2;
+   *  3 = vigente: costo = neto + impuesto de compra no incluido, base = costo × 2; envío y empaque aparte, sumados al sugerido.
+   */
   formula_precio?: number | null;
 }
 
@@ -110,8 +114,11 @@ export interface DesglosePrecio {
   impuesto_cent: number;
   empaque_cent: number;
   sugerido_cent: number;
-  /** 1: base = (neto + envío) × 2. 2: base = neto × 2 y el envío se suma aparte. */
-  formula: 1 | 2;
+  /** 1: base = (neto + envío) × 2. 2: base = neto × 2. 3: base = (neto + impuesto de compra) × 2. En 2 y 3 el envío se suma aparte. */
+  formula: 1 | 2 | 3;
+  /** Solo fórmula 3: impuesto de compra por unidad incluido en el costo. */
+  impuesto_compra_cent?: number;
+  costo_cent?: number;
 }
 
 /**
@@ -120,12 +127,14 @@ export interface DesglosePrecio {
  *   Precio sugerido = Base + Base × % tarjeta + Base × % impuesto + empaque por unidad
  * Ambos porcentajes sobre la misma base. Sin redondeo comercial: solo al centavo.
  */
-export function precioSugeridoFactura(e: { neto_cent: number; envio_unitario_cent: number; tarjeta_pct: Dec; impuesto_pct: Dec; empaque_cent: number; formula?: 1 | 2 }): { cent: number; desglose: DesglosePrecio; traza: string[] } {
+export function precioSugeridoFactura(e: { neto_cent: number; envio_unitario_cent: number; tarjeta_pct: Dec; impuesto_pct: Dec; empaque_cent: number; formula?: 1 | 2 | 3; impuesto_compra_cent?: number }): { cent: number; desglose: DesglosePrecio; traza: string[] } {
   const formula = e.formula ?? 1;
-  const base = new D(formula === 2 ? e.neto_cent : e.neto_cent + e.envio_unitario_cent).mul(2);
+  const impCompra = formula === 3 ? (e.impuesto_compra_cent ?? 0) : 0;
+  const costo = e.neto_cent + impCompra;
+  const base = new D(formula === 1 ? e.neto_cent + e.envio_unitario_cent : costo).mul(2);
   const tarjeta = base.mul(e.tarjeta_pct).div(100);
   const impuesto = base.mul(e.impuesto_pct).div(100);
-  const total = base.add(formula === 2 ? e.envio_unitario_cent : 0).add(tarjeta).add(impuesto).add(e.empaque_cent);
+  const total = base.add(formula === 1 ? 0 : e.envio_unitario_cent).add(tarjeta).add(impuesto).add(e.empaque_cent);
   const c = (x: Dec) => x.toDecimalPlaces(0, D.ROUND_HALF_UP).toNumber();
   const desglose: DesglosePrecio = {
     neto_cent: e.neto_cent,
@@ -138,7 +147,22 @@ export function precioSugeridoFactura(e: { neto_cent: number; envio_unitario_cen
     empaque_cent: e.empaque_cent,
     sugerido_cent: c(total),
     formula,
+    ...(formula === 3 ? { impuesto_compra_cent: impCompra, costo_cent: costo } : {}),
   };
+  if (formula === 3)
+    return {
+      cent: desglose.sugerido_cent,
+      desglose,
+      traza: [
+        `Costo unitario = neto ${formatoRD(e.neto_cent)}${impCompra ? ` + impuesto de compra ${formatoRD(impCompra)}` : ''} = ${formatoRD(costo)}`,
+        `Base = costo ${formatoRD(costo)} × 2 = ${formatoRD(desglose.base_cent)}`,
+        `+ envío por unidad ${formatoRD(e.envio_unitario_cent)}`,
+        `+ empaque ${formatoRD(e.empaque_cent)}`,
+        `+ tarjeta ${desglose.tarjeta_pct} % de la base = ${formatoRD(desglose.tarjeta_cent)}`,
+        `+ impuesto para precio sugerido ${desglose.impuesto_pct} % de la base = ${formatoRD(desglose.impuesto_cent)}`,
+        `Precio sugerido = ${formatoRD(desglose.sugerido_cent)} (sin redondear)`,
+      ],
+    };
   if (formula === 2)
     return {
       cent: desglose.sugerido_cent,
@@ -212,7 +236,11 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     bloqueo('impuesto_ambiguo', 'Confirme el tratamiento del impuesto: ¿los costos ya lo incluyen, no aplica, o debe agregarse como costo?');
   }
   const impuestoPct = aDecimal(cab.impuesto_pct);
-  if (tratamiento === 'agregar' && !impuestoPct) bloqueo('impuesto_pct_faltante', 'Indique el porcentaje de impuesto a agregar.');
+  const f3 = cab.formula_precio === 3;
+  // Fórmula 3: el impuesto de compra cobrado aparte se toma del importe de la factura (repartido por valor neto) o, si no hay importe, del porcentaje.
+  const impuestoImporte = f3 && tratamiento === 'agregar' && cab.impuestos_factura_cent ? cab.impuestos_factura_cent : null;
+  if (tratamiento === 'agregar' && !impuestoPct && !impuestoImporte)
+    bloqueo('impuesto_pct_faltante', f3 ? 'Impuesto de compra cobrado aparte: indique el importe del impuesto en la factura o su porcentaje.' : 'Indique el porcentaje de impuesto a agregar.');
 
   if (lineas.length === 0) bloqueo('sin_lineas', 'La compra no tiene líneas de productos.');
 
@@ -326,6 +354,16 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     }
   }
 
+  // Fórmula 3: reparto exacto del impuesto de compra cobrado aparte, por valor neto, una sola vez.
+  let repImpuesto: number[] | null = null;
+  if (impuestoImporte && tasaEfectiva && lineasValidas) {
+    try {
+      repImpuesto = repartirCentavos(decimalACentavos(new D(impuestoImporte).div(100).mul(tasaEfectiva)), pesosValor);
+    } catch (e) {
+      bloqueo('reparto_impuesto', `No se pudo repartir el impuesto de compra: ${(e as Error).message}`);
+    }
+  }
+
   // Fórmula de la factura: se usa si la factura tiene sus valores, o si el proveedor no tiene regla de precio.
   const reglaConPrecio = !!regla && (regla.modelo_precio === 'excel_local' || regla.modelo_precio === 'excel_importacion' || !!aDecimal(regla.multiplicador)?.gt(0));
   const porFactura = tienePrecioPorFactura(cab) || !reglaConPrecio;
@@ -397,23 +435,29 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
 
     // Impuesto: solo se agrega si se indica expresamente
     let impUnit = 0;
-    if (tratamiento === 'agregar' && impuestoPct) {
+    let impLinea: number | null = null;
+    if (repImpuesto) {
+      impLinea = repImpuesto[i];
+      impUnit = Math.round(impLinea / cant);
+      const aj = impLinea - impUnit * cant;
+      r.traza.push(`Impuesto de compra cobrado aparte: ${formatoRD(impLinea)} a la línea (repartido por valor neto) ÷ ${cant} = ${formatoRD(impUnit)} por unidad` + (aj ? ` (ajuste de redondeo de ${aj} centavo(s))` : ''));
+    } else if (tratamiento === 'agregar' && impuestoPct) {
       impUnit = decimalACentavos(new D(netoUnitCent).mul(impuestoPct).div(100).div(100));
       r.traza.push(`Impuesto no incluido: ${impuestoPct.toString()} % sobre el neto = ${formatoRD(impUnit)}`);
     } else if (tratamiento === 'incluido') {
-      r.traza.push('Impuesto ya incluido en el costo: no se agrega nada.');
+      r.traza.push(f3 ? 'Impuesto de compra ya incluido en el precio facturado: no se suma otra vez.' : 'Impuesto ya incluido en el costo: no se agrega nada.');
     } else if (tratamiento === 'no_aplica') {
       r.traza.push('Impuesto: no aplica.');
     }
     r.impuesto_unitario_cent = impUnit;
-    impuestosAgregados += impUnit * cant;
+    impuestosAgregados += impLinea ?? impUnit * cant;
 
     r.ajuste_redondeo_cent = ajusteEnv + ajusteOtros;
     // Regla nueva (compras creadas desde el cambio): el empaque no forma parte del costo, solo del precio sugerido.
     // Compras anteriores conservan su criterio: empaque dentro del costo.
     // Fórmula 2 (compras nuevas): el costo del producto es solo el costo neto de compra (más el impuesto de compra si se agrega);
     // envío, otros cargos y empaque se guardan aparte y no aumentan el costo del inventario.
-    const f2 = cab.formula_precio === 2;
+    const f2 = cab.formula_precio === 2 || f3;
     const empaqueEnCosto = cab.empaque_separado || f2 ? 0 : empaqueUnit;
     const total = f2 ? netoUnitCent + impUnit : netoUnitCent + envUnit + r.otros_costos_unitarios_cent + empaqueEnCosto + impUnit;
     r.costo_unitario_total_cent = total;
@@ -422,7 +466,7 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
 
     // Precio sugerido. Nunca sustituye al precio aprobado ni se redondea solo.
     if (porFactura) {
-      const p = precioSugeridoFactura({ neto_cent: netoUnitCent, envio_unitario_cent: envUnit, tarjeta_pct: tarjetaFact, impuesto_pct: impuestoFact, empaque_cent: empaqueUnit, formula: f2 ? 2 : 1 });
+      const p = precioSugeridoFactura({ neto_cent: netoUnitCent, envio_unitario_cent: envUnit, tarjeta_pct: tarjetaFact, impuesto_pct: impuestoFact, empaque_cent: empaqueUnit, formula: f3 ? 3 : f2 ? 2 : 1, impuesto_compra_cent: impUnit });
       r.precio_sugerido_cent = p.cent;
       r.desglose_precio = p.desglose;
       r.traza.push(...p.traza);
@@ -486,7 +530,7 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
   }
 
   // Aviso informativo si la factura declara impuestos y se marcó "agregar": comparar
-  if (tratamiento === 'agregar' && cab.impuestos_factura_cent && tasaEfectiva) {
+  if (tratamiento === 'agregar' && cab.impuestos_factura_cent && tasaEfectiva && !repImpuesto) {
     const declaradoDop = decimalACentavos(new D(cab.impuestos_factura_cent).div(100).mul(tasaEfectiva));
     if (Math.abs(declaradoDop - impuestosAgregados) > lineas.length) {
       alerta('impuesto_no_cuadra', `Impuestos calculados ${formatoRD(impuestosAgregados)} vs. impuestos de la factura ${formatoRD(declaradoDop)}.`);

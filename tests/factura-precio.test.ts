@@ -158,7 +158,7 @@ describe('Fórmula de precio escrita en la factura', () => {
     d = (await e.pedir('GET', `/api/compras/${id}`)).json;
     // Base 400 × 2 = 800 → + envío 13 + empaque 25 + impuesto 18 % 144 + tarjeta 5 % 40 = 1,022.00
     expect(d.lineas[0].precio_sugerido_cent).toBe(102_200);
-    expect(d.lineas[0].desglose_precio).toMatchObject({ formula: 2, base_cent: 80_000, envio_unitario_cent: 1_300, tarjeta_cent: 4_000, impuesto_cent: 14_400, empaque_cent: 2_500 });
+    expect(d.lineas[0].desglose_precio).toMatchObject({ formula: 3, impuesto_compra_cent: 0, costo_cent: 40_000, base_cent: 80_000, envio_unitario_cent: 1_300, tarjeta_cent: 4_000, impuesto_cent: 14_400, empaque_cent: 2_500 });
     expect(d.lineas[0]).toMatchObject({ precio_venta_final_cent: 85_000, precio_estado: 'aprobado' }); // el aprobado no cambia
     expect(d.lineas[0].empaque_unitario_cent).toBe(2_500); // se guarda aparte, como referencia del precio
     expect(d.lineas[0].costo_unitario_total_cent).toBe(40_000); // costo = solo neto: sin envío ni empaque
@@ -200,12 +200,42 @@ describe('Fórmula de precio escrita en la factura', () => {
     const otraAntes = e.ctx.db.prepare('SELECT * FROM lineas_compra WHERE id_compra = ?').get(b);
 
     d = (await e.pedir('POST', `/api/compras/${a}/formula-vigente`)).json;
-    expect(d.compra.formula_precio).toBe(2);
+    expect(d.compra.formula_precio).toBe(3);
     expect(d.lineas[0]).toMatchObject({ costo_unitario_total_cent: 38_700, envio_unitario_cent: 1_300, empaque_unitario_cent: 2_500, precio_sugerido_cent: 99_002, precio_venta_final_cent: 99_500, precio_estado: 'aprobado' });
     expect(d.calculo.totales.total_calculado_dop_cent).toBe(30 * 38_700 + 39_000); // RD$12,000: el envío cuenta, el empaque no
     // El otro borrador no cambió.
     expect(e.ctx.db.prepare('SELECT * FROM lineas_compra WHERE id_compra = ?').get(b)).toEqual(otraAntes);
     expect(e.ctx.db.prepare('SELECT formula_precio FROM compras WHERE id_compra = ?').get(b)).toEqual({ formula_precio: null });
     expect(llamadas).toHaveLength(0);
+  });
+
+  it('fórmula 3: el impuesto de compra cobrado aparte se reparte una vez y entra en el costo; el % para precio no toca el costo', async () => {
+    const e = await crearEntorno();
+    const c = await e.pedir('POST', '/api/compras', { proveedor: 'Proveedor X', moneda: 'DOP' });
+    const id = c.json.id_compra ?? c.json.id;
+    await e.pedir('PUT', `/api/compras/${id}/lineas`, {
+      lineas: [
+        { descripcion_original: 'A', cantidad_comprada: 3, costo_unitario_origen: '100', campos_inciertos: [] },
+        { descripcion_original: 'B', cantidad_comprada: 1, costo_unitario_origen: '200', campos_inciertos: [] },
+      ],
+    });
+    // Neto 300 + 200 = 500; impuesto de compra cobrado aparte RD$90 → A 54 (18/u), B 36. Envío 40 por cantidad = 10/u.
+    let d = (await e.pedir('PATCH', `/api/compras/${id}`, { impuesto_tratamiento: 'agregar', impuestos_factura_cent: 9_000, envio_total_cent: 4_000, metodo_prorrateo: 'cantidad', empaque_unitario_cent: 2_000, tarjeta_pct: '5', impuesto_venta_pct: '18', total_pagado_cent: 63_000 })).json;
+    d = (await e.pedir('GET', `/api/compras/${id}`)).json;
+    expect(d.compra.formula_precio).toBe(3);
+    expect(d.lineas.map((l: { impuesto_unitario_cent: number }) => l.impuesto_unitario_cent)).toEqual([1_800, 3_600]);
+    expect(d.lineas.map((l: { costo_unitario_total_cent: number }) => l.costo_unitario_total_cent)).toEqual([11_800, 23_600]);
+    // A: base 236; + envío 10 + empaque 20 + tarjeta 11.80 + impuesto para precio 42.48 = 320.28
+    expect(d.lineas[0].precio_sugerido_cent).toBe(32_028);
+    expect(d.lineas[0].desglose_precio).toMatchObject({ formula: 3, impuesto_compra_cent: 1_800, costo_cent: 11_800, base_cent: 23_600, tarjeta_cent: 1_180, impuesto_cent: 4_248 });
+    // Lo pagado: 500 + 90 de impuesto (una sola vez) + 40 de envío = 630. El % para precio y el empaque no cuentan.
+    expect(d.calculo.totales.total_calculado_dop_cent).toBe(63_000);
+    expect(d.calculo.avisos.some((a: { codigo: string }) => a.codigo === 'total_no_cuadra')).toBe(false);
+
+    // Impuesto ya incluido: no se suma otra vez.
+    d = (await e.pedir('PATCH', `/api/compras/${id}`, { impuesto_tratamiento: 'incluido', total_pagado_cent: 54_000 })).json;
+    d = (await e.pedir('GET', `/api/compras/${id}`)).json;
+    expect(d.lineas.map((l: { costo_unitario_total_cent: number }) => l.costo_unitario_total_cent)).toEqual([10_000, 20_000]);
+    expect(d.calculo.totales.total_calculado_dop_cent).toBe(54_000);
   });
 });
