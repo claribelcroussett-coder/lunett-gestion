@@ -76,7 +76,7 @@ Todas están en [`.env.example`](.env.example), sin valores. El archivo `.env` v
 | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_TENANT` | Para OneDrive | Registro en Microsoft Entra |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Para Google Drive | Proyecto en Google Cloud |
 
-En producción la aplicación no arranca si faltan `SESSION_SECRET`, `APP_ENCRYPTION_KEY` u `OWNER_EMAIL`.
+En producción la aplicación no arranca sin `OWNER_EMAIL`. Si faltan `SESSION_SECRET` o `APP_ENCRYPTION_KEY`, las genera en el primer arranque y las guarda en `DATA_DIR/claves-servidor.json` (permiso 600). Ese archivo forma parte del respaldo y no debe perderse.
 
 ---
 

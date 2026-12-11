@@ -14,10 +14,12 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY src ./src
 COPY tsconfig.json ./
-RUN mkdir -p /data && chown -R node:node /data
-USER node
+COPY docker-entrypoint.sh /usr/local/bin/lunett-entrypoint
+RUN mkdir -p /data && chown -R node:node /data && chmod 755 /usr/local/bin/lunett-entrypoint
+# Arranca como root solo para ajustar el disco montado; la aplicación corre como "node".
 # Los datos (base de datos, facturas, fotos) viven en /data: monte ahí un volumen persistente.
-VOLUME ["/data"]
+# (Sin instrucción VOLUME: Railway la rechaza; el disco se crea en el panel del alojamiento.)
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+ENTRYPOINT ["/usr/local/bin/lunett-entrypoint"]
 CMD ["npx", "tsx", "src/server/index.ts"]

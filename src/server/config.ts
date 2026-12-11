@@ -64,3 +64,31 @@ export function validarConfigProduccion(c: Config): string[] {
   if (!c.emailPropietaria) errores.push('OWNER_EMAIL es obligatorio: solo esa cuenta puede entrar.');
   return errores;
 }
+
+/**
+ * Si SESSION_SECRET o APP_ENCRYPTION_KEY no están definidas como variables del alojamiento, las genera
+ * una sola vez y las guarda en DATA_DIR/claves-servidor.json (solo legible por la aplicación). Así se
+ * puede publicar desde el celular sin crear claves a mano. Las variables, si existen, siempre mandan.
+ * El archivo vive en el disco persistente: un respaldo de DATA_DIR incluye la clave para descifrar.
+ */
+export function completarClavesServidor(c: Config, crypto: typeof import('node:crypto')): string[] {
+  if (c.claveSesion && c.claveCifrado) return [];
+  const archivo = path.join(c.dirDatos, 'claves-servidor.json');
+  let guardadas: { session_secret?: string; app_encryption_key?: string } = {};
+  if (fs.existsSync(archivo)) guardadas = JSON.parse(fs.readFileSync(archivo, 'utf8'));
+  const avisos: string[] = [];
+  let cambio = false;
+  if (!c.claveSesion) {
+    if (!guardadas.session_secret) { guardadas.session_secret = crypto.randomBytes(48).toString('base64url'); cambio = true; avisos.push('SESSION_SECRET generada'); }
+    c.claveSesion = guardadas.session_secret;
+  }
+  if (!c.claveCifrado) {
+    if (!guardadas.app_encryption_key) { guardadas.app_encryption_key = crypto.randomBytes(32).toString('base64'); cambio = true; avisos.push('APP_ENCRYPTION_KEY generada'); }
+    c.claveCifrado = guardadas.app_encryption_key;
+  }
+  if (cambio) {
+    fs.mkdirSync(c.dirDatos, { recursive: true });
+    fs.writeFileSync(archivo, JSON.stringify(guardadas, null, 2), { mode: 0o600 });
+  }
+  return avisos;
+}

@@ -1,10 +1,13 @@
 import path from 'node:path';
-import { leerConfig, validarConfigProduccion } from './config.js';
+import crypto from 'node:crypto';
+import { completarClavesServidor, leerConfig, validarConfigProduccion } from './config.js';
 import { construirApp } from './app.js';
 import { hashContrasena } from './servicios/seguridad.js';
 
 const config = leerConfig();
 if (config.entorno === 'production') {
+  const generadas = completarClavesServidor(config, crypto);
+  if (generadas.length) console.log(`Claves del servidor (${generadas.join(', ')}) guardadas en el disco de datos.`);
   const errores = validarConfigProduccion(config);
   if (errores.length) {
     console.error('Configuración incompleta:\n- ' + errores.join('\n- '));

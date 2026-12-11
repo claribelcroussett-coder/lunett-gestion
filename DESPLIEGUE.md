@@ -10,33 +10,66 @@ El acceso queda privado:
 
 ## Opción recomendada: Railway (la más sencilla desde el celular)
 
-**Qué necesita:**
-- Una cuenta gratuita en **GitHub**, para guardar el código.
-- Una cuenta en **Railway**, con tarjeta. El plan Hobby cuesta **5 USD al mes** e incluye 5 USD de consumo; el disco cuesta 0,15 USD por GB al mes. Con un negocio del tamaño de Lunett, el total debería rondar **5–7 USD al mes**. Antes de contratar, verifique los precios actuales en railway.com/pricing.
+### Costos (verifíquelos en railway.com/pricing antes de pagar)
 
-**Pasos** (todos se pueden hacer desde el navegador del teléfono):
-1. **GitHub:** cree un repositorio **privado** vacío llamado `lunett-gestion` y suba el código. Lo más fácil es conectar GitHub a Claude en https://claude.ai/connect-github y pedirle a Claude que lo suba.
-2. **Railway → New Project → Deploy from GitHub repo**: elija `lunett-gestion`. Railway detecta el `Dockerfile` solo.
-3. En el servicio, abra **Settings → Volumes → Add Volume** con ruta de montaje **`/data`** y 1 GB para empezar.
-4. En **Variables**, agregue:
+| Plan | Precio | Disco máximo | Para qué sirve |
+|---|---|---|---|
+| **Trial** (prueba) | Gratis: 5 USD de crédito una sola vez, válido 30 días | 0,5 GB | Probar que todo funciona. Al terminar, el servicio se detiene. |
+| **Hobby** | **5 USD al mes**, con 5 USD de consumo incluidos | 5 GB | Uso real. Solo se cobra aparte lo que pase de esos 5 USD. |
+
+- El disco cuesta 0,15 USD por GB al mes y el tráfico de salida 0,05 USD por GB. Ambos salen de los 5 USD incluidos.
+- Con el tamaño de Lunett se espera un total de **5 a 7 USD al mes**.
+- Railway puede pedir una tarjeta, o el plan Hobby, antes de publicar. Revise lo que muestra la pantalla antes de aceptar.
+- En **Workspace → Usage** puede poner un **límite de gasto** para no pagar de más.
+
+### Pasos
+
+Todo se hace desde el navegador del teléfono (Chrome o Safari). La página de Railway es más cómoda con el teléfono en horizontal.
+
+1. **Cuenta:** entre en **railway.com** y elija **Login → Continue with GitHub**, con la misma cuenta donde está `lunett-gestion`. Acepte los términos.
+2. **Proyecto:** toque **New Project → Deploy from GitHub repo**.
+   - Si no aparece el repositorio, toque **Configure GitHub App** y autorice **solo** `lunett-gestion`.
+   - Elija `lunett-gestion`. Railway detecta el `Dockerfile`.
+   - El primer intento puede fallar porque aún faltan las variables. Es normal.
+3. **Disco persistente** (aquí se guardan la base de datos, las facturas y las fotos):
+   - En el lienzo del proyecto, toque **+ Create** (o **Add**) → **Volume**.
+   - Conéctelo al servicio `lunett-gestion`.
+   - En **Mount path** escriba exactamente **`/data`**.
+   - Sin este disco, cada actualización borraría todos los datos.
+4. **Variables:** abra el servicio → **Variables** → **New Variable**. Agregue solo estas tres:
 
    | Variable | Valor |
    |---|---|
-   | `OWNER_EMAIL` | su correo (la única cuenta que podrá entrar) |
-   | `LUNETT_PASSWORD_INICIAL` | una contraseña de al menos 12 caracteres (solo para el primer arranque) |
-   | `SESSION_SECRET` | 64 caracteres al azar (por ejemplo, de un generador de contraseñas) |
-   | `APP_ENCRYPTION_KEY` | 32 bytes en base64: `openssl rand -base64 32`, o pídale a Claude que se la genere |
-   | `DATA_DIR` | `/data` (ya viene en la imagen; no hace falta cambiarlo) |
-   | `APP_URL_PUBLICA` | la dirección `https://….up.railway.app` del paso 5 |
-   | `ANTHROPIC_API_KEY`, `WHATALO_API_KEY`… | opcionales: solo cuando quiera activar esas conexiones |
+   | `NODE_ENV` | `production` |
+   | `OWNER_EMAIL` | su correo: es la única cuenta que podrá entrar |
+   | `LUNETT_PASSWORD_INICIAL` | una contraseña nueva de **al menos 12 caracteres**, que no use en otro sitio |
 
-5. En **Settings → Networking → Generate Domain** obtiene la dirección `https://lunett-gestion-xxxx.up.railway.app`. Ábrala en el celular y entre con su correo y la contraseña inicial.
-6. **Borre `LUNETT_PASSWORD_INICIAL`** de las variables. Con la cuenta ya creada se ignora, pero es mejor no dejarla guardada.
-7. Opcional: en el navegador del teléfono, use **«Añadir a pantalla de inicio»** para abrirla como una aplicación.
+   **No hace falta crear claves secretas.** En el primer arranque la aplicación genera `SESSION_SECRET` y `APP_ENCRYPTION_KEY` y las guarda en el disco `/data`, legibles solo por la aplicación. Si prefiere definirlas como variables, esas mandan.
+5. **Dirección pública:** en el servicio, **Settings → Networking → Generate Domain**.
+   - Si pregunta el puerto, escriba **3000**.
+   - Obtendrá una dirección como `https://lunett-gestion-xxxx.up.railway.app`.
+   - Agréguela como variable `APP_URL_PUBLICA`.
+6. **Publicar:** toque **Deploy** (o **Apply changes**). En **Deployments → View logs** deben aparecer:
+   - «Claves del servidor (…) guardadas en el disco de datos.»
+   - «Cuenta inicial creada.»
+7. **Entrar:** abra la dirección en el celular e inicie sesión con su correo y la contraseña inicial.
+8. **Borre `LUNETT_PASSWORD_INICIAL`** de las variables y vuelva a publicar.
+   - La cuenta ya existe y esa variable solo se usa la primera vez.
+   - La contraseña sigue siendo la misma.
+9. Opcional: en el menú del navegador, toque **«Añadir a pantalla de inicio»** para abrirla como una aplicación.
 
-**Actualizaciones:** cada cambio que se suba a GitHub se publica solo. Los datos de `/data` se conservan.
+### Privacidad
 
-**Respaldo:** desde la consola de Railway, ejecute `npm run respaldo` (vea el README) o use los respaldos de volumen de Railway. Haga uno antes de cada actualización importante.
+- La dirección es pública, pero sin iniciar sesión solo se ve la pantalla de acceso. Todos los datos y documentos exigen su sesión, y el servidor solo acepta la cuenta de `OWNER_EMAIL`.
+- La conexión es HTTPS, con certificado de Railway.
+- El repositorio de GitHub sigue privado. Railway solo tiene acceso a `lunett-gestion`.
+- No comparta la dirección ni la contraseña. Si la olvida, la recuperación se hace desde la consola del servicio (vea el README).
+
+### Funcionamiento diario
+
+- **Actualizaciones:** cada cambio que se sube a la rama `main` de GitHub se publica solo, y los datos de `/data` se conservan.
+- **Respaldo:** use los **Backups** del volumen en Railway (pestaña del volumen → Backups), o ejecute `npm run respaldo` desde la consola del servicio. El respaldo incluye `claves-servidor.json`, necesario para restaurar las conexiones guardadas. Haga uno antes de cada actualización importante.
+- **Problemas al arrancar:** si los registros dicen «Configuración incompleta», falta `OWNER_EMAIL`. Si dicen «permission denied» sobre `/data`, compruebe que el volumen esté montado en `/data`. La imagen ajusta los permisos del disco sola.
 
 ## Alternativas
 

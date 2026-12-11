@@ -18,6 +18,9 @@ const db = abrirBD(path.join(config.dirDatos, 'lunett.db'));
 await db.backup(path.join(destino, 'lunett.db'));
 const archivos = path.join(config.dirDatos, 'archivos');
 if (fs.existsSync(archivos)) fs.cpSync(archivos, path.join(destino, 'archivos'), { recursive: true });
+// Sin esta clave no se pueden descifrar las conexiones guardadas (OneDrive, Google Drive).
+const claves = path.join(config.dirDatos, 'claves-servidor.json');
+if (fs.existsSync(claves)) fs.copyFileSync(claves, path.join(destino, 'claves-servidor.json'));
 const verif = abrirBD(path.join(destino, 'lunett.db'));
 const ok = (verif.pragma('integrity_check', { simple: true }) as string) === 'ok';
 console.log(`Respaldo en ${destino} — integridad: ${ok ? 'correcta' : 'ERROR'}`);
