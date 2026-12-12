@@ -1,85 +1,108 @@
-# Continuidad del proyecto Lunett Gestión
+# Continuidad de Lunett Gestión
 
-Guía para retomar el trabajo: quién decide, qué reglas no se pueden romper, cómo está construido y qué queda pendiente. La instalación está en `README.md` y la publicación en `DESPLIEGUE.md`.
+Punto de entrada para cualquier desarrollador o IA que continúe el proyecto sin el chat original.
 
-Última actualización: 12/12/2026.
+- **Código documentado:** commit `d0c9e43` (rama `main`, 11/12/2026, 23:26 UTC).
+- **Documentación:** 12/12/2026.
+- **Estado de las pruebas:** 97 de 97 pasan.
 
-## Reglas de la propietaria que no se pueden romper
+## Qué leer primero
 
-1. **No modificar registros existentes sin pedido expreso.** Compras, líneas, productos, costos, precios, cantidades e inventario quedan como se guardaron. No hay correcciones, recálculos ni migraciones de datos sobre lo existente. Las migraciones solo agregan columnas o tablas.
-2. **Consultar no guarda.** Abrir una compra calcula en memoria. Un borrador solo guarda su cálculo cuando la propietaria edita, toca «Guardar este cálculo», «Guardar y recalcular» o «Usar la fórmula vigente en este borrador», o confirma.
-3. **Las compras confirmadas quedan congeladas.**
-4. **Reimportar el Excel no modifica nada existente**: solo agrega compras nuevas y muestra diferencias como avisos.
-5. **Nada automático**: no se asignan códigos, no se aprueban precios, no se confirman compras y no se activan sincronizaciones externas solas. El precio sugerido nunca sustituye al precio final aprobado.
-6. **Sin redondeo comercial** en el precio sugerido; solo al centavo.
-7. **Recalcular no usa la API** de lectura de facturas. Solo «Leer de nuevo» la usa.
-8. **Fechas siempre día/mes/año.**
-9. Antes de cambiar algo que afecte datos existentes, identificar los registros afectados y preguntar.
+1. **Este archivo**: resumen, reglas que no se pueden romper y mensaje de traspaso.
+2. [`docs/02-reglas-de-negocio.md`](docs/02-reglas-de-negocio.md): la fórmula vigente, qué no se toca y las reglas antiguas que **no** hay que volver a aplicar.
+3. [`docs/06-estado-y-pendientes.md`](docs/06-estado-y-pendientes.md): qué está hecho, qué no, errores conocidos y próximos pasos.
+4. [`docs/01-funcionamiento.md`](docs/01-funcionamiento.md): objetivo y flujo completo de una factura.
+5. [`docs/03-arquitectura-y-datos.md`](docs/03-arquitectura-y-datos.md): tecnologías, carpetas, base de datos y qué acciones escriben datos.
+6. [`docs/04-integraciones-y-configuracion.md`](docs/04-integraciones-y-configuracion.md): estado real de cada servicio y variables de entorno.
+7. [`docs/05-instalacion-y-operacion.md`](docs/05-instalacion-y-operacion.md): ejecución local, Docker, Railway, respaldos y modelo de IA.
+8. [`docs/07-validacion.md`](docs/07-validacion.md): pruebas y ejemplos ficticios.
+9. Referencia complementaria:
+   - [`README.md`](README.md): instalación detallada, lectura del Excel y uso.
+   - [`DESPLIEGUE.md`](DESPLIEGUE.md): publicar en Railway paso a paso desde el celular.
 
-## Fórmula de costo y precio sugerido
+Si un documento y el código no coinciden, **manda el código**. Hay que corregir el documento y avisar a la propietaria.
 
-Cada compra guarda su versión en `compras.formula_precio` y la conserva.
+## Resumen en cinco líneas
 
-**Versión 3 (vigente, compras nuevas):**
+Aplicación web privada (Node 22, Fastify, SQLite, React) para Lunett Studio. Sirve para:
 
-- Costo unitario = costo neto de compra + impuesto de compra del proveedor que no esté ya incluido.
-- Base = costo unitario × 2.
-- Sugerido = base + envío por unidad + empaque por unidad + base × % tarjeta + base × % impuesto para precio sugerido.
+- cargar facturas de compra una sola vez;
+- calcular costos y precios sugeridos con trazabilidad;
+- aprobar precios y asignar códigos Lunett;
+- llevar el inventario.
 
-| Concepto | ¿Costo del producto / inventario? | ¿Total pagado y cuadre? | ¿Precio sugerido? |
-|---|---|---|---|
-| Costo neto de compra | Sí | Sí | Sí (base) |
-| Impuesto de compra del proveedor, incluido en el precio | Ya está en el neto: no se suma otra vez | Sí (dentro del neto) | Sí (base) |
-| Impuesto de compra cobrado aparte | Sí: el importe se reparte por valor neto, al centavo, una vez | Sí | Sí (base) |
-| Envío | No (se guarda aparte por línea) | Sí | Sí, se suma por unidad |
-| Empaque por unidad | No | No | Sí, se suma por unidad |
-| % tarjeta | No | No | Sí, sobre la base |
-| % impuesto para precio sugerido | No | No | Sí, sobre la base |
-| Otros cargos | No | Sí | No |
+Está publicada en Railway desde la rama `main`, con los datos en un volumen montado en `/data`. Las integraciones externas (Anthropic, WhatAlo, OneDrive y Google Drive) están implementadas, pero **no verificadas contra los servicios reales**. Invoice Manager no tiene API: se trabaja por archivos.
 
-**Otros cargos** (`compras.otros_cargos_cent`): importe en pesos repartido con el método del envío. En las compras anteriores se sumaba al costo. En las versiones 2 y 3 no tiene una función definida: solo cuenta en el cuadre. En las compras nuevas el campo se oculta mientras vale cero; un valor guardado se conserva y se muestra. **Pendiente de que la propietaria defina su tratamiento.**
+## Reglas que no se pueden romper
 
-**Versiones anteriores** (no se convierten solas):
+1. **No modificar registros existentes** (compras, líneas, productos, costos, precios, cantidades ni inventario) sin un pedido expreso de la propietaria. No hacer recálculos, correcciones ni migraciones de datos. Las migraciones solo **agregan** columnas o tablas.
+2. **Consultar no guarda.** Solo escriben las acciones de la propietaria (editar, «Guardar y recalcular», aprobar, confirmar, etc.).
+3. Las compras **confirmadas** e **históricas** quedan congeladas. Cada compra conserva su versión de fórmula (`compras.formula_precio`).
+4. **Nada automático:** no asignar códigos, no aprobar precios, no confirmar compras y no sincronizar con servicios externos sin aprobación.
+5. El precio sugerido **no** sustituye al precio final aprobado. No se aplica redondeo comercial.
+6. Fechas siempre en **día/mes/año**.
+7. Antes de cambiar algo que afecte datos existentes, **identificar los registros afectados y preguntar**.
+8. **Secretos:** nunca en el repositorio, los registros, el chat ni la documentación.
+9. Cada commit en `main` se publica solo en Railway. Probar antes de subir y hacer un respaldo antes de cambios que toquen datos.
 
-- Vacía: costo = neto + envío + otros (+ empaque cuando así se registró) + impuesto agregado; base = (neto + envío) × 2; sugerido = base + % tarjeta + % impuesto + empaque.
-- 2 (solo el 11/12/2026): costo = neto + impuesto agregado; base = neto × 2; sugerido = base + envío + empaque + porcentajes.
-
-Un borrador se pasa a la versión 3 solo con el botón «Usar la fórmula vigente en este borrador» (`POST /api/compras/:id/formula-vigente`), que conserva los precios finales.
-
-Código: `src/server/dominio/costos.ts` (`calcularCompra`, `precioSugeridoFactura`) y `src/server/servicios/compras.ts` (`recalcular`, `usarFormulaVigente`). Las pruebas están en `tests/factura-precio.test.ts` y `tests/dominio.test.ts`.
-
-## Inventario
-
-- Libro de movimientos `movimientos_inventario` con clave única por movimiento (inicial, entrada por compra, anulación, ajuste). Reintentar nunca duplica.
-- Confirmar una compra suma sus líneas con código. Anular registra la resta.
-- Las compras históricas del Excel y las confirmadas antes de la función de inventario no suman.
-- Inventario inicial (`inventario_cortes`): a mano o con el archivo de Invoice Manager, con vista previa, revisión y conciliación de compras ya incluidas.
-- Las ventas todavía no se descuentan de las existencias.
-- Exportación a Excel: `src/server/servicios/exportarInventario.ts`. Solo lee.
-
-## Datos y despliegue
-
-- Producción en Railway, con el disco montado en `/data` (base SQLite y documentos). Los respaldos copian ese disco.
-- Repositorio privado `claribelcroussett-coder/lunett-gestion`, rama `main`. Railway publica cada cambio subido a `main`.
-- Secretos solo en las variables de Railway o en el disco. Nunca en el repositorio, los registros o el chat.
-- No hay acceso a la base de producción desde el entorno de desarrollo. Las pruebas se hacen con copias locales de los datos importados del Excel.
-
-## Pendientes y decisiones abiertas
-
-- Tratamiento de **Otros cargos** en la fórmula vigente.
-- Descontar ventas de las existencias.
-- Lectura automática de facturas: requiere `ANTHROPIC_API_KEY` en Railway.
-- WhatAlo: requiere `WHATALO_API_KEY` y el patrón de URL de los productos.
-- OneDrive y Google Drive: registrar las aplicaciones con la dirección pública.
-- Invoice Manager: plantilla oficial de productos (no tiene API pública).
-- Fechas ambiguas o fuera de orden en el Excel, pendientes de revisión por la propietaria.
-
-## Cómo verificar un cambio
+## Fórmula vigente (versión 3)
 
 ```
-npm test            # pruebas automáticas
-npx tsc --noEmit    # tipos
-npm run build       # interfaz
+Costo unitario = costo neto de compra + impuesto de compra del proveedor no incluido en el precio
+Base           = costo unitario × 2
+Sugerido       = base + envío unitario + empaque unitario + base × % tarjeta + base × % impuesto para precio sugerido
 ```
 
-Después, probar en un celular simulado con una copia de los datos y comparar la base antes y después, para confirmar que solo cambió lo pedido.
+- El envío y el empaque **no** forman parte del costo del inventario.
+- El envío sí cuenta en el total pagado; el empaque no, y no crea gastos.
+- Con el impuesto de compra incluido (el caso habitual), la base es «costo neto × 2».
+- Detalles, la tabla de qué entra en cada total y las reglas anteriores, en `docs/02-reglas-de-negocio.md`.
+
+## Decisiones abiertas (preguntar a la propietaria)
+
+- Tratamiento de «Otros cargos». Hoy solo cuenta en el cuadre y el campo está oculto en las compras nuevas.
+- Qué fuente de existencias manda para el panel y para WhatAlo: el libro de Lunett Gestión o el archivo de Invoice Manager. También, si las ventas deben restarse del libro.
+- Campos de la futura pantalla «Gastos operacionales».
+
+## Mensaje de traspaso (para copiar a otra IA)
+
+```
+Continúas el proyecto «Lunett Gestión» (repositorio privado lunett-gestion, rama main), una aplicación
+web privada en español para Lunett Studio: Node 22 + Fastify + SQLite (better-sqlite3) + React/Vite,
+desplegada en Railway desde main con los datos en un volumen /data. Antes de hacer nada, lee
+CONTINUIDAD.md y luego docs/02-reglas-de-negocio.md y docs/06-estado-y-pendientes.md.
+
+Reglas que no se pueden romper: no modifiques registros existentes (compras, líneas, productos, costos,
+precios, cantidades, inventario) ni hagas recálculos o migraciones de datos sin pedido expreso de la
+propietaria; las migraciones solo agregan columnas o tablas; consultar no guarda; nada se asigna,
+aprueba, confirma ni sincroniza solo; cada compra conserva su fórmula (compras.formula_precio); fechas
+en día/mes/año; nunca escribas secretos en el código, los registros ni la documentación. Cada commit
+en main se publica en Railway: ejecuta npm test (97 pruebas), npx tsc --noEmit y npm run build antes
+de subir.
+
+Fórmula vigente (versión 3): costo = neto + impuesto de compra no incluido; base = costo × 2;
+sugerido = base + envío unitario + empaque unitario + base × % tarjeta + base × % impuesto para precio.
+El envío y el empaque no son costo del inventario; el envío cuenta en el total pagado y el empaque no.
+
+No tienes acceso a la base de producción ni al panel de Railway: no afirmes nada sobre producción sin
+que la propietaria lo confirme. Decisiones abiertas: «Otros cargos», la fuente de existencias (libro
+propio o Invoice Manager), descontar ventas y la pantalla de Gastos operacionales. Pregunta antes de
+cambiar cualquier regla de negocio. Responde a la propietaria en español, tratándola de «usted».
+```
+
+## Historial de commits
+
+| Commit | Fecha (UTC) | Cambio |
+|---|---|---|
+| `d0c9e43` | 11/12/2026 23:26 | Fórmula 3: impuesto de compra en el costo; % impuesto solo para el precio; «Otros cargos» oculto |
+| `8776ff2` | 11/12/2026 23:04 | Fórmula 2: costo = neto; envío y empaque aparte |
+| `35327b0` | 11/12/2026 22:33 | Inventario, inventario inicial, ajustes, exportación a Excel; protección de datos existentes |
+| `9c3b10a` | 11/12/2026 22:13 | Empaque fuera del costo (con una herramienta de corrección retirada después, nunca ejecutada) |
+| `f66d9bb` | 11/12/2026 22:04 | Valores de precio por factura |
+| `fa13429` | 11/12/2026 21:04 | Foto reducida para la lectura, reglas «como el Excel», paso a buscar código |
+| `0dc109a` | 11/12/2026 20:32 | Campo de fecha en el celular |
+| `36a7fdb` | 11/12/2026 20:21 | Buscador de códigos Lunett |
+| `3b58688` … `59f4ee5` | 11/12/2026 | Docker y Railway |
+| `bdb2fbe` | 11/12/2026 15:02 | Pruebas con una compra inventada en lugar de una factura real |
+| `37a8f86`, `d8f226d`, `b5c2d78` | 11/12/2026 | Importador del Excel real, fechas día/mes/año, PUR |
+| `9e8b176`, `dc3d655` | 11/12/2026 | Versión inicial: servidor, interfaz y documentación |

@@ -104,7 +104,7 @@ El respaldo usa la copia en caliente de SQLite (no hace falta detener la aplicac
 15 3 * * * cd /ruta/lunett-gestion && npm run respaldo -- --destino /respaldos/lunett >> /var/log/lunett-respaldo.log 2>&1
 ```
 
-**Recuperar:** detenga la aplicación y copie `lunett.db` y la carpeta `archivos/` del respaldo dentro de `DATA_DIR`. Después, arranque la aplicación.
+**Recuperar:** detenga la aplicación y copie `lunett.db`, la carpeta `archivos/` y `claves-servidor.json` del respaldo dentro de `DATA_DIR`. Después, arranque la aplicación.
 
 ---
 
