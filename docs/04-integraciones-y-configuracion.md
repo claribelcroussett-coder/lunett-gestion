@@ -59,3 +59,7 @@ Se configuran en **Railway → servicio → Variables**. En local van en un arch
 - Repositorio privado `lunett-gestion` en la cuenta de GitHub de la propietaria, rama `main`.
 - Railway está conectado a ese repositorio y **publica automáticamente cada commit que llega a `main`**. Por eso un commit en `main` llega a producción sin más pasos.
 - Trabajar en una rama aparte si un cambio no debe publicarse todavía.
+
+## Pendientes detallados de WhatAlo y de la exportación de compras a Invoice Manager
+
+Están en [`CONTINUIDAD.md`](../CONTINUIDAD.md), en las secciones «Exportar una compra confirmada a Simple Invoice Manager» y «WhatAlo: qué falta». Ambas tareas tienen prioridad sobre el rediseño visual.

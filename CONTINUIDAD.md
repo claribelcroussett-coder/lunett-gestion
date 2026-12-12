@@ -2,9 +2,9 @@
 
 Punto de entrada para cualquier desarrollador o IA que continúe el proyecto sin el chat original.
 
-- **Código documentado:** commit `d0c9e43` (rama `main`, 11/12/2026, 23:26 UTC).
-- **Documentación:** 12/12/2026.
-- **Estado de las pruebas:** 97 de 97 pasan.
+- **Código documentado:** commit `d0c9e43` (rama `main`, 11/12/2026, 23:26 UTC). Los commits posteriores solo cambian documentación.
+- **Documentación:** actualizada el 12/12/2026.
+- **Estado de las pruebas:** 97 de 97 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
 
 ## Qué leer primero
 
@@ -32,6 +32,92 @@ Aplicación web privada (Node 22, Fastify, SQLite, React) para Lunett Studio. Si
 - llevar el inventario.
 
 Está publicada en Railway desde la rama `main`, con los datos en un volumen montado en `/data`. Las integraciones externas (Anthropic, WhatAlo, OneDrive y Google Drive) están implementadas, pero **no verificadas contra los servicios reales**. Invoice Manager no tiene API: se trabaja por archivos.
+
+## Estado por función: implementado, probado, publicado y pendiente
+
+**Cómo leer las columnas:**
+- **Probado:** *auto* significa con pruebas automáticas; *celular*, recorrido en un celular simulado (Playwright) sobre una **copia local** de los datos.
+- **Publicado:** quiere decir que está en `main`, que Railway despliega solo. **Nadie ha verificado desde el desarrollo qué versión corre en Railway**: no hay acceso a su panel, sus registros ni su base de datos. La propietaria usa la aplicación en Railway (por ejemplo, tiene allí su borrador de Medcrystal), pero no consta qué commit está activo.
+
+| Función | Implementado | Probado | Publicado (`main`) |
+|---|---|---|---|
+| Acceso privado, sesión, enlaces de documentos de 5 min | Sí | auto | Sí |
+| Nueva compra: subir factura (PDF, foto), borrador editable, duplicados | Sí | auto, celular | Sí |
+| Lectura automática con Anthropic | Sí | auto, solo con un lector **simulado** | Sí, pero **inactiva** hasta configurar `ANTHROPIC_API_KEY` |
+| Prorrateo del envío y fórmula de precio versión 3 con desglose | Sí | auto, celular | Sí |
+| Botón «Usar la fórmula vigente en este borrador» | Sí | auto, celular | Sí. **No consta** si la propietaria lo usó en su borrador de Medcrystal |
+| Aprobar precios, buscador de códigos y secuencia por proveedor | Sí | auto, celular | Sí |
+| Confirmar y anular compras (con entrada e inversión de inventario) | Sí | auto | Sí |
+| Importación histórica del Excel | Sí | auto; copia local del Excel real | Sí. **No consta** si ya se importó en producción |
+| Catálogo, componentes y fotos | Sí | auto | Sí |
+| Inventario: libro, inventario inicial, ajustes, historial | Sí | auto, celular | Sí |
+| Exportar inventario a Excel | Sí | auto, celular | Sí |
+| Importar existencias y ventas de Invoice Manager | Sí | auto, con archivos de prueba | Sí. No probada con un archivo real de IM |
+| Archivo de carga de **productos** para Invoice Manager | Sí | auto, con una plantilla de prueba | Sí. Falta la plantilla oficial real |
+| **Exportar una compra confirmada para Invoice Manager** | **No** | — | — (ver la sección siguiente) |
+| WhatAlo | Sí, con API **simulada** | auto | Sí, pero **inactiva** sin `WHATALO_API_KEY` (ver más abajo) |
+| OneDrive y Google Drive (solo lectura) | Sí | auto, OAuth simulado | Sí, inactivas sin registrar las aplicaciones |
+| Gastos operacionales | **No** | — | — |
+| Descontar ventas del inventario | **No** | — | — |
+| Rediseño visual | No solicitado como prioridad | — | — |
+
+El detalle completo está en [`docs/06-estado-y-pendientes.md`](docs/06-estado-y-pendientes.md).
+
+## Exportar una compra confirmada a Simple Invoice Manager (Tacktile)
+
+**Respuesta corta: no existe. No está implementado y no está verificado.**
+
+No hay que confundirlo con otras salidas que sí existen:
+
+| Salida | Qué es | Estado |
+|---|---|---|
+| Exportar inventario a Excel | Existencias del libro de Lunett Gestión (hojas «Inventario» y «Conteo físico») | Implementada. **No** sirve para registrar compras en IM |
+| Archivo de carga de productos para IM | Rellena la plantilla oficial de productos que la propietaria descargue de IM: código, nombre, descripción, precio de venta aprobado, costo, categoría, unidad. Las columnas se asignan a mano | Implementada, pero **solo probada con una plantilla de prueba**: nunca se recibió la plantilla real |
+| Lista de precios aprobados para el Excel | Para anotar precios en «Inventario LUNETT.xlsx» | Implementada |
+| **Compra confirmada → Invoice Manager** | **No existe ningún archivo ni formato** | **No implementada** |
+
+**Qué pasa hoy al confirmar una compra:**
+- La aplicación crea un **paso manual** en Conexiones: «Registrar compra en Invoice Manager», con estado *pendiente manual*.
+- En pantalla solo muestra el proveedor, el número de factura, la fecha y la **cantidad** de líneas. No da un archivo descargable.
+- La propietaria registra la compra a mano en IM. Después toca «Hecho» y escribe el número PUR que generó IM, que queda guardado en la compra.
+- Código: `src/server/servicios/compras.ts`, función `confirmarCompra`, operación `invoice_manager:registrar_compra:{id}`.
+
+**Qué falta para implementarlo:**
+1. Confirmar si Simple Invoice Manager **permite importar compras** desde un archivo. Lo que se sabe es que no tiene API pública; su documentación oficial no se pudo consultar desde el entorno de desarrollo. **No hay que suponer que la importación existe.**
+2. Si existe, conseguir **su plantilla o archivo de ejemplo oficial** de compras, descargado desde la propia app.
+3. Con esa plantilla: generar el archivo desde la compra confirmada (proveedor, fecha, número de factura, líneas con código Lunett, cantidad y costo), probar la importación en IM con una compra de prueba y documentar el resultado.
+4. Evitar el doble registro: las compras importadas del Excel (con su PUR) **ya están en IM** y no deben exportarse otra vez.
+5. Si IM no permite importar compras, el registro sigue siendo manual. En ese caso se puede mejorar el paso manual mostrando la lista de líneas para copiarlas, sin crear ningún archivo que aparente ser importable.
+
+## WhatAlo (www.lunettstudio.com): qué falta
+
+**Prioridad:** junto con la exportación a Invoice Manager, va **antes** que cualquier rediseño visual.
+
+**Qué está hecho** (`src/server/integraciones/whatalo.ts`, con el kit oficial `@whatalo/plugin-sdk`):
+- probar la conexión;
+- leer el catálogo y las categorías;
+- sugerir vínculos por código (SKU) y vincular o desvincular;
+- proponer la creación o actualización de precio, descripción y fotos;
+- proponer existencias.
+
+Funciona así:
+- Todo pasa por vista previa y aprobación manual en el registro de operaciones.
+- Ante una respuesta incierta, se busca por SKU antes de repetir una creación.
+- Se detectan los conflictos cuando la tienda cambió después del corte de existencias.
+- **Solo se probó contra una API simulada** (`tests/whatalo-simulado.ts`). Nunca hubo una llamada real a la tienda.
+
+**Qué falta, en orden:**
+1. **Clave de API:** la propietaria crea una clave en WhatAlo con permisos de productos, categorías e inventario, y la guarda como `WHATALO_API_KEY` en Railway. **Nunca en el chat ni en el repositorio.**
+2. **Verificar la API real:**
+   - confirmar con la documentación vigente de WhatAlo (no se pudo abrir desde el entorno de desarrollo) los endpoints, la autenticación y la URL base (`WHATALO_API_URL`, por defecto `https://api.whatalo.com/v1`);
+   - usar «Probar conexión» en Conexiones.
+3. **Patrón de URL de la tienda:** la API no devuelve la URL pública del producto. Hace falta un enlace real de un producto de www.lunettstudio.com para configurar el ajuste `whatalo_url_plantilla`.
+4. **Primera lectura real:** leer el catálogo (solo lectura), revisar las sugerencias de vínculo y vincular los productos existentes con su código Lunett. Hay que **conservar los productos y las URL existentes** y no crear duplicados.
+5. **Prueba controlada de escritura:** actualizar un solo producto de prueba (precio o descripción) con aprobación manual y comprobar el resultado en la tienda.
+6. **Fotos:** WhatAlo las descarga desde `APP_URL_PUBLICA/publico/fotos/…`. Hay que definir `APP_URL_PUBLICA` con la dirección exacta de Railway y verificar que la tienda las recibe.
+7. **Decidir la fuente de existencias:** hoy las existencias que se envían a WhatAlo salen del **último archivo de existencias de Invoice Manager**, no del libro de inventario de Lunett Gestión. La propietaria debe decidir cuál manda antes de enviar existencias.
+8. **Limitación conocida:** la API no permite cambiar la categoría de un producto ya creado. Ese cambio se hace a mano en WhatAlo.
+9. **Automatización:** queda desactivada. Solo se habilitará más adelante para productos aprobados y si la propietaria lo pide.
 
 ## Reglas que no se pueden romper
 
@@ -63,6 +149,21 @@ Sugerido       = base + envío unitario + empaque unitario + base × % tarjeta +
 - Tratamiento de «Otros cargos». Hoy solo cuenta en el cuadre y el campo está oculto en las compras nuevas.
 - Qué fuente de existencias manda para el panel y para WhatAlo: el libro de Lunett Gestión o el archivo de Invoice Manager. También, si las ventas deben restarse del libro.
 - Campos de la futura pantalla «Gastos operacionales».
+- Si Simple Invoice Manager admite importar compras por archivo y con qué plantilla.
+- Enlace real de un producto de www.lunettstudio.com para el patrón de URL de WhatAlo.
+
+## Pendientes ordenados por prioridad
+
+1. **Railway:** confirmar en *Deployments* que el despliegue activo es el último commit de `main`, que el volumen está en `/data`, y hacer un **Backup** del volumen.
+2. **Borrador de Medcrystal:** revisar si ya usa la fórmula versión 3, aplicar el botón solo si la propietaria lo confirma y comprobar el desglose con la factura real.
+3. **Exportar compras a Invoice Manager:** averiguar si IM importa compras y conseguir su plantilla oficial (ver la sección anterior).
+4. **WhatAlo:** la clave, la verificación de la API, el patrón de URL, la lectura y vinculación, y la prueba con un producto (ver la sección anterior).
+5. **Lectura automática:** añadir `EXTRACCION_PROVEEDOR=anthropic` y `ANTHROPIC_API_KEY`, y probar con una factura real.
+6. **Decisiones abiertas:** «Otros cargos», fuente de existencias, descontar ventas.
+7. **Gastos operacionales** y descuento de ventas.
+8. **Invoice Manager:** plantilla oficial de productos y archivos reales de existencias y ventas.
+9. **OneDrive y Google Drive:** registrar las aplicaciones y probarlas.
+10. **Rediseño visual y mejoras menores:** después de todo lo anterior.
 
 ## Mensaje de traspaso (para copiar a otra IA)
 
@@ -86,7 +187,10 @@ El envío y el empaque no son costo del inventario; el envío cuenta en el total
 
 No tienes acceso a la base de producción ni al panel de Railway: no afirmes nada sobre producción sin
 que la propietaria lo confirme. Decisiones abiertas: «Otros cargos», la fuente de existencias (libro
-propio o Invoice Manager), descontar ventas y la pantalla de Gastos operacionales. Pregunta antes de
+propio o Invoice Manager), descontar ventas y la pantalla de Gastos operacionales.
+Exportar una compra confirmada para Invoice Manager NO existe (solo un paso manual) y no se sabe si IM
+importa compras: no inventes un formato. WhatAlo solo se probó con una API simulada. Ambas tareas
+tienen prioridad sobre el rediseño visual. Pregunta antes de
 cambiar cualquier regla de negocio. Responde a la propietaria en español, tratándola de «usted».
 ```
 
@@ -94,6 +198,8 @@ cambiar cualquier regla de negocio. Responde a la propietaria en español, trat�
 
 | Commit | Fecha (UTC) | Cambio |
 |---|---|---|
+| (siguiente) | 12/12/2026 | Solo documentación: estado por función, exportación de compras a IM (no existe), pendientes de WhatAlo |
+| `9822e1c` | 12/12/2026 | Solo documentación: continuidad completa (`docs/01`–`07`) |
 | `d0c9e43` | 11/12/2026 23:26 | Fórmula 3: impuesto de compra en el costo; % impuesto solo para el precio; «Otros cargos» oculto |
 | `8776ff2` | 11/12/2026 23:04 | Fórmula 2: costo = neto; envío y empaque aparte |
 | `35327b0` | 11/12/2026 22:33 | Inventario, inventario inicial, ajustes, exportación a Excel; protección de datos existentes |

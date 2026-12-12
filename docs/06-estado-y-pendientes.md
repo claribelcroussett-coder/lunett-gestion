@@ -38,6 +38,7 @@ Estado del código en el commit `d0c9e43` (11/12/2026, 23:26 UTC).
 | Registro de operaciones, reintento solo de las fallidas, conflictos, pasos manuales | Sí | auto | |
 | **Gastos operacionales** (pantalla para registrar el gasto real del empaque y otros) | **No** | — | Solo existe la tabla `gastos` y la importación de filas de gastos del Excel |
 | **Descontar ventas del inventario** | **No** | — | |
+| **Exportar compra confirmada para Invoice Manager** | **No** | — | Solo existe el paso manual. Ver `CONTINUIDAD.md` |
 
 ## Salidas a Excel
 
@@ -48,6 +49,7 @@ Estado del código en el commit `d0c9e43` (11/12/2026, 23:26 UTC).
 | Archivo de carga de productos para Invoice Manager | Implementada; necesita la plantilla oficial |
 | Escribir directamente en el Excel original o en OneDrive | **No implementada a propósito**: el original no se modifica y OneDrive es de solo lectura |
 | Exportar compras, ventas o gastos a Excel | **No implementada** |
+| **Exportar una compra confirmada para importarla en Simple Invoice Manager** | **No implementada ni verificada.** Al confirmar solo se crea el paso manual «Registrar compra en Invoice Manager» (proveedor, número, fecha y cantidad de líneas). No se sabe si IM importa compras por archivo. Ver `CONTINUIDAD.md` |
 
 ## Importación del Excel
 
