@@ -77,6 +77,11 @@ Estado del código en el commit `d0c9e43` (11/12/2026, 23:26 UTC).
   - Antes solo estaba dentro de la tarjeta «Precio sugerido», quedaba gris y sin explicación si había cambios sin guardar, y no se mostraba si la compra no estaba en borrador o en revisión.
   - Ahora es un aviso arriba de la compra con el botón siempre activo. Si hay cambios sin guardar, incluidos precios escritos, los guarda primero y después cambia la fórmula, conservando los ajustes.
   - Si la compra no es un borrador (por ejemplo, confirmada), el aviso explica que su fórmula no se puede cambiar.
+- **13/12/2026, con la versión `469b5c7` publicada:** la propietaria envió capturas en las que el borrador seguía con la fórmula anterior: «Base ((neto + envío) × 2)» y «Costo registrado (incluye empaque)». El reparto por valor neto sí estaba aplicado (RD$26.59 de envío por unidad en el artículo de RD$600).
+  - El cambio de fórmula nunca se aplicó a ese borrador. En el servidor funciona: probado con un borrador igual.
+  - Causa probable: el botón pedía confirmación con una ventana del navegador (`window.confirm`); si el navegador bloquea esas ventanas, la conversión se cancela sin aviso. Además, el botón estaba lejos de la tabla.
+  - Corrección: la confirmación ahora es dentro de la página («Aplicar la fórmula vigente a este borrador» → «Sí, aplicar ahora»), con un mensaje de error visible si algo falla. Si hay cambios sin guardar, los guarda antes. Conserva los sugeridos ajustados, los precios finales y el reparto del envío.
+  - Resultado esperado para el artículo de RD$600 con RD$26.59 de envío: costo 600; base 1,200; tarjeta 84; impuesto 216; empaque 130; **sugerido RD$1,656.59**.
 - **Reparto del envío:** la propietaria pidió repartir los RD$390 por valor neto (cantidad × costo neto unitario) entre las líneas que queden. En su borrador hay que elegir «Por valor neto» en «Reparto del envío» y guardar. Las compras nuevas ya lo traen por defecto.
 
 ### Notas anteriores

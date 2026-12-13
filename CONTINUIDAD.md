@@ -47,6 +47,7 @@ Está publicada en Railway desde la rama `main`, con los datos en un volumen mon
 | Prorrateo del envío y fórmula de precio versión 3 con desglose | Sí | auto, celular | Sí |
 | Botón «Usar la fórmula vigente en este borrador» | Sí | auto, celular | Sí. **No consta** si la propietaria lo usó en su borrador de Medcrystal |
 | Aprobar precios, buscador de códigos y secuencia por proveedor | Sí | auto, celular | Sí |
+| Pantalla de compra: documento plegable (o en otra pestaña), «Productos de la factura» a todo el ancho con encabezados fijos y columnas principales visibles en laptop («Todas las columnas» muestra las demás), desglose plegable por producto, tarjetas editables en celular (≤ 760 px) | Sí | navegador (1440, 1280 y iPhone) | Sí |
 | Sugerido y precio final editables y guardados sin aprobar (se conservan al recalcular y reabrir; no exigen código) | Sí | auto, navegador | Sí |
 | Versión publicada visible (menú lateral, «Versión: …», desde `RAILWAY_GIT_COMMIT_SHA`) y etiqueta de fórmula en cada compra | Sí | navegador | Sí. **No verificado** que Railway entregue la variable |
 | Confirmar y anular compras (con entrada e inversión de inventario) | Sí | auto | Sí |
@@ -206,7 +207,8 @@ cambiar cualquier regla de negocio. Responde a la propietaria en español, trat�
 
 | Commit | Fecha (UTC) | Cambio |
 |---|---|---|
-| (siguiente) | 13/12/2026 | Envío por valor neto como predeterminado; envío por línea visible con suma exacta |
+| (siguiente) | 13/12/2026 | Pantalla de compra: documento plegable, tabla a todo el ancho con encabezados fijos, desglose plegable por línea, tarjetas en celular; confirmación de la fórmula dentro de la página |
+| `469b5c7` | 13/12/2026 | Envío por valor neto como predeterminado; envío por línea visible con suma exacta |
 | `2fcfdf9` | 13/12/2026 | Botón de fórmula vigente visible arriba de la compra; guarda los cambios antes de convertir |
 | `a780155` | 13/12/2026 | Ajustes de precio guardados, reparto del envío con líneas incompletas, desglose igual a la tabla, versión visible |
 | `d0c952c` | 13/12/2026 | PDF interno de compra para probar Purchase Auto-Entry de IM (solo lectura) |

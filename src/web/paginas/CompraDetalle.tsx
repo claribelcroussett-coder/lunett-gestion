@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, enlaceDocumento, ErrorApi } from '../api';
 import { SelectorCodigo } from '../componentes/SelectorCodigo';
@@ -76,6 +76,19 @@ const decimal = (t: string): string | null => {
 };
 const valido = (s: string | null) => s === null || /^-?\d+(\.\d+)?$/.test(s);
 
+/** true en pantallas estrechas (celular): las líneas se muestran como tarjetas editables. */
+function useEsMovil() {
+  const consulta = '(max-width: 760px)';
+  const [m, setM] = useState(() => typeof window !== 'undefined' && window.matchMedia(consulta).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(consulta);
+    const h = () => setM(mq.matches);
+    mq.addEventListener('change', h);
+    return () => mq.removeEventListener('change', h);
+  }, []);
+  return m;
+}
+
 /** Visor del documento original mediante enlace temporal firmado (sin URL permanente). */
 function Visor({ id }: { id: string }) {
   const [obj, setObj] = useState<{ url: string; tipo: string } | null>(null);
@@ -131,6 +144,12 @@ export default function CompraDetalle() {
   // Sugerido ajustado a mano (null = usar el calculado).
   const [sugeridos, setSugeridos] = useState<Record<number, number | null>>({});
   const [preciosSucios, setPreciosSucios] = useState(false);
+  const [confirmarFormula, setConfirmarFormula] = useState(false);
+  const [errorFormula, setErrorFormula] = useState<string | null>(null);
+  const [verDoc, setVerDoc] = useState(() => localStorage.getItem('lunett.verDocumento') === '1');
+  const [todasColumnas, setTodasColumnas] = useState(() => localStorage.getItem('lunett.todasColumnas') === '1');
+  const [abiertos, setAbiertos] = useState<Record<string, boolean>>({});
+  const esMovil = useEsMovil();
   const [sucio, setSucio] = useState(false);
   const [bloqueos, setBloqueos] = useState<Aviso[] | null>(null);
   const [aceptarDiferencia, setAceptarDiferencia] = useState(false);
@@ -186,28 +205,52 @@ export default function CompraDetalle() {
   const formulaAnterior = c.origen !== 'excel' && !f3;
   /** Pasa SOLO este borrador a la fórmula vigente. Si hay cambios sin guardar (incluidos precios), los guarda antes. */
   async function usarFormulaVigente() {
-    const pendientes = sucio || preciosSucios;
-    if (
-      !confirm(
-        '¿Usar la fórmula vigente SOLO en este borrador?\n\nCosto unitario = neto + impuesto de compra no incluido.\nBase = costo × 2.\nSugerido = base + envío + empaque + % tarjeta y % impuesto para precio sobre la base.\n\n' +
-          (pendientes ? 'Primero se guardan los cambios que escribió. ' : '') +
-          'Sus sugeridos ajustados y precios finales se conservan. No cambia otras compras, no crea otra compra y no vuelve a leer la factura.',
-      )
-    )
+    setErrorFormula(null);
+    if ((sucio || preciosSucios) && !(await guardar())) {
+      setErrorFormula('No se pudieron guardar sus cambios: revise los avisos y vuelva a intentarlo. La fórmula no se cambió.');
       return;
-    if (pendientes && !(await guardar())) return;
-    const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/formula-vigente`), 'Este borrador usa ahora la fórmula vigente.').catch(() => undefined);
-    if (r) setDatos(r);
+    }
+    try {
+      const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/formula-vigente`), 'Este borrador usa ahora la fórmula vigente.');
+      if (r) setDatos(r);
+      setConfirmarFormula(false);
+    } catch (e) {
+      setErrorFormula(e instanceof ErrorApi ? e.message : 'No se pudo cambiar la fórmula.');
+    }
   }
+  // Confirmación dentro de la página (no depende de las ventanas emergentes del navegador).
   const BotonFormula = () =>
     editable ? (
-      <div className="aviso alerta siguiente-paso">
-        <span>
-          <strong>Este borrador usa la fórmula anterior ({c.formula_precio === 2 ? '2' : '1'}).</strong> La vigente: costo = neto + impuesto de compra no incluido; base = costo × 2; sugerido = base + envío + empaque + % tarjeta y % impuesto para precio sobre la base.
-        </span>
-        <button className="oro" disabled={ocupado} onClick={usarFormulaVigente}>
-          Usar la fórmula vigente en este borrador
-        </button>
+      <div className="aviso alerta formula-panel">
+        <div>
+          <strong>Este borrador usa la fórmula anterior ({c.formula_precio === 2 ? '2' : '1'}):</strong>{' '}
+          {c.formula_precio === 2 ? 'base = neto × 2.' : 'el costo incluye envío' + (c.empaque_separado ? '' : ' y empaque') + ' y la base es (neto + envío) × 2.'}
+          <br />
+          <strong>Fórmula vigente:</strong> costo = neto + impuesto del proveedor no incluido; base = costo × 2; sugerido = base + envío por unidad + empaque + base × % tarjeta + base × % impuesto para precio.
+        </div>
+        {!confirmarFormula ? (
+          <div className="acciones">
+            <button className="oro" disabled={ocupado} onClick={() => { setErrorFormula(null); setConfirmarFormula(true); }}>
+              Aplicar la fórmula vigente a este borrador
+            </button>
+          </div>
+        ) : (
+          <div className="formula-confirmar">
+            <p>
+              Se aplicará <strong>solo a la compra #{c.id_compra}</strong>, con los datos guardados.
+              {(sucio || preciosSucios) && ' Antes se guardan los cambios que escribió.'} Se conservan sus sugeridos ajustados, precios finales y el reparto del envío. No crea otra compra, no confirma y no vuelve a leer la factura.
+            </p>
+            <div className="acciones">
+              <button className="oro" disabled={ocupado} onClick={usarFormulaVigente}>
+                Sí, aplicar ahora
+              </button>
+              <button disabled={ocupado} onClick={() => setConfirmarFormula(false)}>
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+        {errorFormula && <p className="error-texto">{errorFormula}</p>}
       </div>
     ) : (
       <div className="aviso info">
@@ -358,6 +401,250 @@ export default function CompraDetalle() {
   const avisosGenerales = d.calculo.avisos.filter((a) => a.linea === undefined);
   const inc = (l: Linea, campo: string) => (l.campos_inciertos.includes(campo) ? 'incierto' : '');
 
+  const clave = (l: Linea, i: number) => String(l.id_linea_compra ?? `n${i}`);
+  const tituloCosto = f3 ? 'Costo unit.' : c.formula_precio === 2 ? 'Costo unit. (neto)' : c.empaque_separado ? 'Costo unit. (sin empaque)' : 'Costo unit. (incluye empaque)';
+  const tituloCostoLargo = f3
+    ? 'Costo neto + impuesto de compra no incluido. Sin envío ni empaque'
+    : c.formula_precio === 2
+      ? 'Solo costo neto: sin envío ni empaque'
+      : c.empaque_separado
+        ? 'Fórmula anterior: costo neto + envío'
+        : 'Fórmula anterior: costo neto + envío + empaque';
+
+  /** Desglose del sugerido de una línea (mismos valores que la tabla). */
+  const desgloseDe = (l: Linea) => {
+    const dg = l.desglose_precio;
+    if (!dg) return <p className="tenue">Sin desglose: complete cantidad y costo y toque «Guardar y recalcular».</p>;
+    return (
+      <dl className="desglose-linea">
+        {dg.formula === 3 ? (
+          <>
+            <dt>Costo neto de compra</dt>
+            <dd>{rd(dg.neto_cent)}</dd>
+            {(dg.impuesto_compra_cent ?? 0) !== 0 && (
+              <>
+                <dt>+ Impuesto de compra del proveedor</dt>
+                <dd>{rd(dg.impuesto_compra_cent)}</dd>
+              </>
+            )}
+            <dt>Costo</dt>
+            <dd>{rd(dg.costo_cent)}</dd>
+            <dt>Base (costo × 2)</dt>
+            <dd>{rd(dg.base_cent)}</dd>
+            <dt>+ Envío por unidad</dt>
+            <dd>{rd(dg.envio_unitario_cent)}</dd>
+            <dt>+ Empaque</dt>
+            <dd>{rd(dg.empaque_cent)}</dd>
+            <dt>+ Tarjeta {dg.tarjeta_pct} % de la base</dt>
+            <dd>{rd(dg.tarjeta_cent)}</dd>
+            <dt>+ Impuesto para precio {dg.impuesto_pct} % de la base</dt>
+            <dd>{rd(dg.impuesto_cent)}</dd>
+          </>
+        ) : dg.formula === 2 ? (
+          <>
+            <dt>Costo neto</dt>
+            <dd>{rd(dg.neto_cent)}</dd>
+            <dt>Base (neto × 2)</dt>
+            <dd>{rd(dg.base_cent)}</dd>
+            <dt>+ Envío por unidad</dt>
+            <dd>{rd(dg.envio_unitario_cent)}</dd>
+            <dt>+ Empaque</dt>
+            <dd>{rd(dg.empaque_cent)}</dd>
+            <dt>+ Impuesto {dg.impuesto_pct} %</dt>
+            <dd>{rd(dg.impuesto_cent)}</dd>
+            <dt>+ Tarjeta {dg.tarjeta_pct} %</dt>
+            <dd>{rd(dg.tarjeta_cent)}</dd>
+          </>
+        ) : (
+          <>
+            <dt>Neto + envío</dt>
+            <dd>
+              {rd(dg.neto_cent)} + {rd(dg.envio_unitario_cent)}
+            </dd>
+            <dt>Costo registrado{c.empaque_separado ? '' : ' (incluye empaque)'}</dt>
+            <dd>{rd(l.costo_unitario_total_cent)}</dd>
+            <dt>Base ((neto + envío) × 2) — fórmula anterior</dt>
+            <dd>{rd(dg.base_cent)}</dd>
+            <dt>Tarjeta {dg.tarjeta_pct} %</dt>
+            <dd>{rd(dg.tarjeta_cent)}</dd>
+            <dt>Impuesto {dg.impuesto_pct} %</dt>
+            <dd>{rd(dg.impuesto_cent)}</dd>
+            <dt>+ Empaque</dt>
+            <dd>{rd(dg.empaque_cent)}</dd>
+          </>
+        )}
+        {finDesglose(l)}
+      </dl>
+    );
+  };
+
+  /** Campos editables de una línea, compartidos por la tabla (laptop) y las tarjetas (celular). */
+  const camposLinea = (l: Linea, i: number) => {
+    const av = avisosLinea(i);
+    const idl = l.id_linea_compra;
+    const p = idl ? precios[idl] : null;
+    const anulada = c.estado_compra === 'anulada';
+    const ajustado = idl ? (sugeridos[idl] ?? null) : null;
+    const efectivo = ajustado ?? l.precio_sugerido_cent ?? null;
+    const k = clave(l, i);
+    return {
+      avisos: av.length > 0 ? <span title={av.map((a) => a.mensaje).join('\n')}> {av.some((a) => a.tipo === 'bloqueo') ? '⛔' : '⚠'}</span> : null,
+      revisado:
+        editable && l.campos_inciertos.length > 0 ? (
+          <button
+            className="mini"
+            title={`Dudoso: ${l.campos_inciertos.join(', ')}. Marcar como revisado tras comprobarlo en el documento.`}
+            onClick={() => {
+              setLineas((ls) => ls.map((x, j) => (j === i ? { ...x, campos_inciertos: [] } : x)));
+              setSucio(true);
+            }}
+          >
+            Revisado
+          </button>
+        ) : null,
+      quitar: editable ? (
+        <button
+          className="mini peligro"
+          title="Quitar línea"
+          onClick={() => {
+            setLineas((ls) => ls.filter((_, j) => j !== i));
+            setSucio(true);
+          }}
+        >
+          ✕
+        </button>
+      ) : null,
+      codigo: (
+        <>
+          <div className="codigo-y-buscar">
+            <input
+              value={l.codigo_producto ?? ''}
+              placeholder="Pendiente"
+              className={l.codigo_producto ? '' : 'vacio-pendiente'}
+              onChange={(e) => {
+                cambiarLinea(i, 'codigo_producto', e.target.value.toUpperCase());
+                if (e.target.value) cambiarLinea(i, 'codigo_pendiente_motivo', null);
+              }}
+              disabled={anulada}
+            />
+            {!anulada && (
+              <button className={faltaCodigo(l) ? 'mini oro' : 'mini'} title="Buscar un código existente o crear uno nuevo" onClick={() => setSelector(i)}>
+                Buscar
+              </button>
+            )}
+          </div>
+          {faltaCodigo(l) ? (
+            <span className="chip ambar" title="El precio final ya está aprobado">
+              Precio aprobado: falta el código
+            </span>
+          ) : (
+            !l.codigo_producto &&
+            l.codigo_pendiente_motivo && (
+              <span className="chip ambar" title="Asignación dejada pendiente a propósito">
+                Pendiente: {l.codigo_pendiente_motivo}
+              </span>
+            )
+          )}
+          {l.categoria_propuesta && (
+            <div className="tenue">
+              <small>{l.categoria_propuesta}</small>
+            </div>
+          )}
+        </>
+      ),
+      descripcion: (
+        <textarea
+          className={`desc-linea ${inc(l, 'descripcion_original')}`}
+          rows={Math.min(4, Math.max(2, Math.ceil((l.descripcion_original ?? '').length / 38)))}
+          value={l.descripcion_original ?? ''}
+          onChange={(e) => cambiarLinea(i, 'descripcion_original', e.target.value)}
+          disabled={anulada}
+        />
+      ),
+      codProv: <input value={l.codigo_proveedor ?? ''} className={inc(l, 'codigo_proveedor')} onChange={(e) => cambiarLinea(i, 'codigo_proveedor', e.target.value)} disabled={anulada} />,
+      unidad: <input value={l.unidad_compra} disabled={!editable} onChange={(e) => cambiarLinea(i, 'unidad_compra', e.target.value)} className="campo-corto" />,
+      cantidad: (
+        <input
+          inputMode="numeric"
+          className={`num campo-cant ${inc(l, 'cantidad_comprada')}`}
+          disabled={!editable}
+          value={l.cantidad_comprada ?? ''}
+          onChange={(e) => cambiarLinea(i, 'cantidad_comprada', e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null)}
+        />
+      ),
+      costo: <input inputMode="decimal" className={`num campo-importe ${inc(l, 'costo_unitario_origen')}`} disabled={!editable} value={l.costo_unitario_origen ?? ''} onChange={(e) => cambiarLinea(i, 'costo_unitario_origen', decimal(e.target.value))} />,
+      importe: <input inputMode="decimal" className={`num campo-importe ${inc(l, 'importe_linea_origen')}`} disabled={!editable} value={l.importe_linea_origen ?? ''} onChange={(e) => cambiarLinea(i, 'importe_linea_origen', decimal(e.target.value))} />,
+      descuento: <input inputMode="decimal" className={`num campo-corto ${inc(l, 'descuento_pct')}`} disabled={!editable} value={l.descuento_pct ?? ''} placeholder={d.regla_proveedor?.descuento_pct ?? ''} onChange={(e) => cambiarLinea(i, 'descuento_pct', decimal(e.target.value))} />,
+      envioManual: <CampoPesos valor={l.envio_manual_cent} disabled={!editable} onCambio={(v) => cambiarLinea(i, 'envio_manual_cent', v)} className="num campo-importe" />,
+      sugerido: !idl ? (
+        <span className="tenue">Guarde primero</span>
+      ) : (
+        <div className="sugerido-celda">
+          {editable ? (
+            <CampoPesos
+              valor={efectivo}
+              placeholder="—"
+              className={`num campo-importe${ajustado != null ? ' ajustado' : ''}`}
+              onCambio={(v) => {
+                setSugeridos((x) => ({ ...x, [idl]: v === l.precio_sugerido_cent ? null : v }));
+                setPreciosSucios(true);
+              }}
+            />
+          ) : (
+            <span>{rd(efectivo)}</span>
+          )}
+          {ajustado != null && (
+            <small className="tenue">
+              Ajustado. Calculado: {rd(l.precio_sugerido_cent)}{' '}
+              {editable && (
+                <button className="enlace" onClick={() => { setSugeridos((x) => ({ ...x, [idl]: null })); setPreciosSucios(true); }}>
+                  usar calculado
+                </button>
+              )}
+            </small>
+          )}
+          {efectivo != null && !anulada && (
+            <button className="enlace" title="Copiar el sugerido como precio final (debe aprobarlo con el botón)" onClick={() => { setPrecios((x) => ({ ...x, [idl]: efectivo })); setPreciosSucios(true); }}>
+              copiar a precio final
+            </button>
+          )}
+        </div>
+      ),
+      final: !idl ? (
+        <span className="tenue">Guarde primero</span>
+      ) : (
+        <div className="final-celda">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <CampoPesos valor={p ?? null} placeholder="Pendiente" disabled={anulada} onCambio={(v) => { setPrecios((x) => ({ ...x, [idl]: v })); setPreciosSucios(true); }} className="num campo-importe" />
+            {l.precio_estado === 'aprobado' && p === l.precio_venta_final_cent && <span title={`Aprobado ${fechaHora(l.precio_aprobado_en)}`}>✓</span>}
+          </div>
+          {p != null && !(l.precio_estado === 'aprobado' && p === l.precio_venta_final_cent) && (
+            <small className="tenue">Sin aprobar{l.precio_estado === 'aprobado' ? ` (aprobado: ${rd(l.precio_venta_final_cent)})` : ''}</small>
+          )}
+        </div>
+      ),
+      botonDesglose: (
+        <button className="enlace boton-desglose" aria-expanded={!!abiertos[k]} onClick={() => setAbiertos((x) => ({ ...x, [k]: !x[k] }))}>
+          {abiertos[k] ? 'Ocultar desglose ▴' : 'Desglose ▾'}
+        </button>
+      ),
+      desglose: (
+        <div className="desglose-caja">
+          {sucio && <p className="tenue"><small>Muestra lo último guardado: toque «Guardar y recalcular» para actualizarlo.</small></p>}
+          {desgloseDe(l)}
+        </div>
+      ),
+      traza:
+        l.calculo_traza && l.calculo_traza.length > 0 ? (
+          <ul className="traza">
+            {l.calculo_traza.map((x, n) => (
+              <li key={n}>{x}</li>
+            ))}
+          </ul>
+        ) : null,
+    };
+  };
+
   return (
     <>
       <Cabecera ojo={`Compra #${c.id_compra} · ${c.origen === 'excel' ? 'importada del Excel' : c.origen === 'factura' ? 'factura cargada' : 'manual'}`} titulo={c.proveedor || 'Proveedor sin indicar'}>
@@ -414,28 +701,65 @@ export default function CompraDetalle() {
         </div>
       )}
 
-      <div className={c.documento_original ? 'dividir' : ''}>
+      <div className="compra-pantalla">
         {c.documento_original && (
-          <div className="pegajoso">
-            <Visor id={c.documento_original} />
-            {editable && d.lectura_automatica && (
-              <div className="acciones">
+          <div className="tarjeta documento-plegable">
+            <div className="documento-barra">
+              <strong>Documento original</strong>
+              <span className="tenue">privado · enlace temporal</span>
+              <div className="acciones" style={{ margin: 0 }}>
                 <button
-                  disabled={ocupado}
-                  onClick={async () => {
-                    if (!confirm('Leer de nuevo reemplaza los datos y líneas del borrador por los de la lectura. ¿Continuar?')) return;
-                    const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/extraer`)).catch(() => undefined);
-                    if (r) setDatos(r);
+                  className="mini"
+                  onClick={() => {
+                    const v = !verDoc;
+                    setVerDoc(v);
+                    localStorage.setItem('lunett.verDocumento', v ? '1' : '0');
                   }}
                 >
-                  Leer de nuevo el documento
+                  {verDoc ? 'Ocultar documento' : 'Mostrar documento'}
                 </button>
+                <button
+                  className="mini"
+                  onClick={async () => {
+                    // La pestaña se abre de inmediato (evita el bloqueo de ventanas) y luego recibe el enlace temporal.
+                    const w = window.open('', '_blank');
+                    try {
+                      const enlace = await enlaceDocumento(c.documento_original);
+                      if (w) w.location.href = enlace;
+                      else window.location.href = enlace;
+                    } catch {
+                      w?.close();
+                      avisar('No se pudo abrir el documento.', true);
+                    }
+                  }}
+                >
+                  Abrir en otra pestaña
+                </button>
+                {editable && d.lectura_automatica && (
+                  <button
+                    className="mini"
+                    disabled={ocupado}
+                    onClick={async () => {
+                      if (!confirm('Leer de nuevo reemplaza los datos y líneas del borrador por los de la lectura. ¿Continuar?')) return;
+                      const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/extraer`)).catch(() => undefined);
+                      if (r) setDatos(r);
+                    }}
+                  >
+                    Leer de nuevo el documento
+                  </button>
+                )}
+              </div>
+            </div>
+            {verDoc && (
+              <div className="documento-cuerpo">
+                <Visor id={c.documento_original} />
               </div>
             )}
           </div>
         )}
 
         <div>
+          <div className="rejilla-compra">
           <div className="tarjeta">
             <h2>Datos de la factura</h2>
             <div className="campos">
@@ -533,31 +857,20 @@ export default function CompraDetalle() {
 
           <div className="tarjeta">
             <h2>Precio sugerido de esta factura</h2>
-            {f3 ? (
-              <p className="tenue">
-                <small>
-                  <strong>Costo unitario</strong> = costo neto de compra + impuesto de compra del proveedor que no esté ya incluido. <strong>Base</strong> = costo unitario × 2. <strong>Sugerido</strong> = base + envío por unidad + empaque por unidad + base × % tarjeta + base × % impuesto para precio sugerido. Sin redondeo: usted ajusta y aprueba el precio final. El % impuesto para precio sugerido no aumenta el costo, el inventario ni lo pagado al proveedor. El envío y el empaque no aumentan el costo del inventario; el envío sí cuenta en el total pagado, el empaque no.
-                </small>
-              </p>
-            ) : c.formula_precio === 2 ? (
-              <>
-              {formulaAnterior && <BotonFormula />}
-              <p className="tenue">
-                <small>
-                  <strong>Costo del producto</strong> = solo el costo neto de compra. <strong>Base</strong> = costo neto × 2. <strong>Sugerido</strong> = base + envío por unidad + empaque por unidad + base × % impuesto + base × % tarjeta. Sin redondeo: usted ajusta y aprueba el precio final. El envío y el empaque no aumentan el costo del inventario. El envío sí cuenta en el total pagado de la factura; el empaque no, y no crea gastos.
-                </small>
-              </p>
-              </>
-            ) : (
-              <>
-                {formulaAnterior && <BotonFormula />}
+            {formulaAnterior && <BotonFormula />}
             <p className="tenue">
               <small>
-                <strong>Costo unitario</strong> = costo neto + envío por unidad (sin empaque). <strong>Base</strong> = costo unitario × 2. <strong>Sugerido</strong> = base + base × % tarjeta + base × % impuesto + empaque por unidad. Sin redondeo: usted ajusta y aprueba el precio final. El empaque es solo una referencia para el precio: no suma al costo del inventario, al total de la factura ni a su cuadre, y no crea gastos.
+                {f3 ? (
+                  <>
+                    <strong>Costo</strong> = neto + impuesto del proveedor no incluido. <strong>Base</strong> = costo × 2. <strong>Sugerido</strong> = base + envío por unidad + empaque + base × % tarjeta + base × % impuesto para precio. Envío y empaque no son costo de inventario. Sin redondeo.
+                  </>
+                ) : c.formula_precio === 2 ? (
+                  <>Fórmula anterior (2): costo = neto; base = neto × 2; sugerido = base + envío + empaque + porcentajes.</>
+                ) : (
+                  <>Fórmula anterior (1): costo = neto + envío{c.empaque_separado ? '' : ' + empaque'}; base = (neto + envío) × 2; sugerido = base + porcentajes + empaque.</>
+                )}
               </small>
             </p>
-              </>
-            )}
             <div className="campos">
               <label className="campo">
                 <span>Envío total (RD$)</span>
@@ -591,304 +904,160 @@ export default function CompraDetalle() {
                 </button>
               </div>
             )}
-            {sucio && d.lineas.some((l) => l.desglose_precio) && (
-              <div className="aviso alerta">La tabla o los valores de esta factura tienen cambios sin guardar. Toque «Guardar y recalcular» para que el desglose muestre lo mismo que la tabla.</div>
-            )}
-            {d.lineas.some((l) => l.desglose_precio) && (
-              <ul className="desglose-precios" style={sucio ? { opacity: 0.5 } : undefined}>
-                {d.lineas.map((l, i) =>
-                  l.desglose_precio && lineas.some((x) => x.id_linea_compra === l.id_linea_compra) ? (
-                    <li key={l.id_linea_compra ?? i}>
-                      <div className="desglose-titulo">
-                        <strong>
-                          {lineas.findIndex((x) => x.id_linea_compra === l.id_linea_compra) + 1}. {l.descripcion_original || 'Sin descripción'}
-                        </strong>
-                        <span className="tenue">{l.codigo_producto || 'código pendiente'}</span>
-                      </div>
-                      {l.desglose_precio.formula === 3 ? (
-                      <dl>
-                        <dt>Costo neto de compra</dt>
-                        <dd>{rd(l.desglose_precio.neto_cent)}</dd>
-                        {(l.desglose_precio.impuesto_compra_cent ?? 0) !== 0 && (
-                          <>
-                            <dt>+ Impuesto de compra</dt>
-                            <dd>{rd(l.desglose_precio.impuesto_compra_cent)}</dd>
-                          </>
-                        )}
-                        <dt>Costo unitario</dt>
-                        <dd>{rd(l.desglose_precio.costo_cent)}</dd>
-                        <dt>Base (costo × 2)</dt>
-                        <dd>{rd(l.desglose_precio.base_cent)}</dd>
-                        <dt>+ Envío por unidad (aparte)</dt>
-                        <dd>{rd(l.desglose_precio.envio_unitario_cent)}</dd>
-                        <dt>+ Empaque (aparte)</dt>
-                        <dd>{rd(l.desglose_precio.empaque_cent)}</dd>
-                        <dt>+ Tarjeta {l.desglose_precio.tarjeta_pct} %</dt>
-                        <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
-                        <dt>+ Impuesto para precio {l.desglose_precio.impuesto_pct} %</dt>
-                        <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
-                        {finDesglose(l)}
-                      </dl>
-                      ) : l.desglose_precio.formula === 2 ? (
-                      <dl>
-                        <dt>Costo neto (costo)</dt>
-                        <dd>{rd(l.desglose_precio.neto_cent)}</dd>
-                        <dt>Base (neto × 2)</dt>
-                        <dd>{rd(l.desglose_precio.base_cent)}</dd>
-                        <dt>+ Envío por unidad (aparte)</dt>
-                        <dd>{rd(l.desglose_precio.envio_unitario_cent)}</dd>
-                        <dt>+ Empaque (aparte)</dt>
-                        <dd>{rd(l.desglose_precio.empaque_cent)}</dd>
-                        <dt>+ Impuesto {l.desglose_precio.impuesto_pct} %</dt>
-                        <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
-                        <dt>+ Tarjeta {l.desglose_precio.tarjeta_pct} %</dt>
-                        <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
-                        {finDesglose(l)}
-                      </dl>
-                      ) : (
-                      <dl>
-                        <dt>Neto + envío</dt>
-                        <dd>
-                          {rd(l.desglose_precio.neto_cent)} + {rd(l.desglose_precio.envio_unitario_cent)}
-                        </dd>
-                        <dt>Costo registrado{c.empaque_separado ? '' : ' (incluye empaque)'}</dt>
-                        <dd>{rd(l.costo_unitario_total_cent)}</dd>
-                        <dt>Base ((neto + envío) × 2)</dt>
-                        <dd>{rd(l.desglose_precio.base_cent)}</dd>
-                        <dt>Tarjeta {l.desglose_precio.tarjeta_pct} %</dt>
-                        <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
-                        <dt>Impuesto {l.desglose_precio.impuesto_pct} %</dt>
-                        <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
-                        <dt>+ Empaque (aparte)</dt>
-                        <dd>{rd(l.desglose_precio.empaque_cent)}</dd>
-                        {finDesglose(l)}
-                      </dl>
-                      )}
-                    </li>
-                  ) : null,
-                )}
-              </ul>
-            )}
+            <p className="tenue" style={{ marginBottom: 0 }}>
+              <small>El desglose de cada producto está en la tabla: toque «Desglose» en la línea.</small>
+            </p>
+          </div>
           </div>
 
-          <div className="tarjeta">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div className="tarjeta productos-factura">
+            <div className="productos-barra">
               <h2 style={{ margin: 0 }}>Productos de la factura</h2>
-              <label className="check">
-                <input type="checkbox" checked={verTraza} onChange={(e) => setVerTraza(e.target.checked)} /> Ver cálculo paso a paso
-              </label>
+              <div className="acciones" style={{ margin: 0 }}>
+                {!esMovil && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={todasColumnas}
+                      onChange={(e) => {
+                        setTodasColumnas(e.target.checked);
+                        localStorage.setItem('lunett.todasColumnas', e.target.checked ? '1' : '0');
+                      }}
+                    />{' '}
+                    Todas las columnas
+                  </label>
+                )}
+                <button className="mini" onClick={() => setAbiertos(Object.fromEntries(lineas.map((l, i) => [clave(l, i), !lineas.every((x, j) => abiertos[clave(x, j)])])))}>
+                  {lineas.length && lineas.every((l, i) => abiertos[clave(l, i)]) ? 'Cerrar desgloses' : 'Abrir desgloses'}
+                </button>
+                <label className="check">
+                  <input type="checkbox" checked={verTraza} onChange={(e) => setVerTraza(e.target.checked)} /> Paso a paso
+                </label>
+              </div>
             </div>
             <p className="tenue">
               <small>
-                Importes <strong>unitarios</strong> en {mon}, tal como en la factura. La cantidad respeta la unidad de compra (un par cuenta como 1). Celdas en ámbar: dato dudoso de la lectura.
+                Importes <strong>unitarios</strong> en {mon}, tal como en la factura. La cantidad respeta la unidad de compra (un par cuenta como 1). Celdas en ámbar: dato dudoso de la lectura. Sugerido y precio final se pueden escribir: se guardan con «Guardar y recalcular» sin aprobarse.
               </small>
             </p>
-            <div className="tabla-contenedor">
-              <table className="editable">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Código Lunett</th>
-                    <th>Cód. proveedor</th>
-                    <th style={{ minWidth: 180 }}>Descripción</th>
-                    <th>Unidad</th>
-                    <th className="num">Cant.</th>
-                    <th className="num">Costo unit.</th>
-                    <th className="num">Importe línea</th>
-                    <th className="num">Desc. %</th>
-                    {cab.metodo_prorrateo === 'manual' && <th className="num">Envío línea RD$</th>}
-                    <th className="num">Neto unit.</th>
-                    <th className="num">Envío unit.</th>
-                    {cab.metodo_prorrateo !== 'manual' && <th className="num" title="Envío asignado a la línea completa (cantidad × envío unitario, con el ajuste de centavos)">Envío línea</th>}
-                    <th className="num" title={f3 ? 'Costo neto + impuesto de compra no incluido. Sin envío ni empaque' : c.formula_precio === 2 ? 'Solo costo neto: sin envío ni empaque' : c.empaque_separado ? 'Costo neto + envío. No incluye empaque' : 'Fórmula anterior: costo neto + envío + empaque'}>{f3 ? 'Costo unit.' : c.formula_precio === 2 ? 'Costo unit. (neto)' : c.empaque_separado ? 'Costo unit. (sin empaque)' : 'Costo unit. (incluye empaque)'}</th>
-                    <th className="num" title="Puede escribir su propio sugerido: se guarda y no se pierde al recalcular">Sugerido</th>
-                    <th className="num">Precio final</th>
-                    {editable && <th></th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {lineas.map((l, i) => {
-                    const av = avisosLinea(i);
-                    const p = l.id_linea_compra ? precios[l.id_linea_compra] : null;
-                    return (
-                      <tr key={l.id_linea_compra ?? `n${i}`}>
-                        <td className="tenue">
-                          {i + 1}
-                          {av.length > 0 && <span title={av.map((a) => a.mensaje).join('\n')}> {av.some((a) => a.tipo === 'bloqueo') ? '⛔' : '⚠'}</span>}
-                          {editable && l.campos_inciertos.length > 0 && (
-                            <button
-                              className="mini"
-                              title={`Dudoso: ${l.campos_inciertos.join(', ')}. Marcar como revisado tras comprobarlo en el documento.`}
-                              onClick={() => {
-                                setLineas((ls) => ls.map((x, j) => (j === i ? { ...x, campos_inciertos: [] } : x)));
-                                setSucio(true);
-                              }}
-                            >
-                              Revisado
-                            </button>
-                          )}
-                        </td>
-                        <td className="celda-codigo">
-                          <div className="codigo-y-buscar">
-                            <input
-                              value={l.codigo_producto ?? ''}
-                              placeholder="Pendiente"
-                              className={l.codigo_producto ? '' : 'vacio-pendiente'}
-                              onChange={(e) => {
-                                cambiarLinea(i, 'codigo_producto', e.target.value.toUpperCase());
-                                if (e.target.value) cambiarLinea(i, 'codigo_pendiente_motivo', null);
-                              }}
-                              disabled={c.estado_compra === 'anulada'}
-                              style={{ minWidth: 80 }}
-                            />
-                            {c.estado_compra !== 'anulada' && (
-                              <button className={faltaCodigo(l) ? 'mini oro' : 'mini'} title="Buscar un código existente o crear uno nuevo" onClick={() => setSelector(i)}>
-                                Buscar
-                              </button>
-                            )}
-                          </div>
-                          {faltaCodigo(l) ? (
-                            <span className="chip ambar" title="El precio final ya está aprobado">
-                              Precio aprobado: falta el código
-                            </span>
-                          ) : (
-                            !l.codigo_producto &&
-                            l.codigo_pendiente_motivo && (
-                              <span className="chip ambar" title="Asignación dejada pendiente a propósito">
-                                Pendiente: {l.codigo_pendiente_motivo}
-                              </span>
-                            )
-                          )}
-                          {l.categoria_propuesta && <div className="tenue"><small>{l.categoria_propuesta}</small></div>}
-                        </td>
-                        <td>
-                          <input value={l.codigo_proveedor ?? ''} className={inc(l, 'codigo_proveedor')} onChange={(e) => cambiarLinea(i, 'codigo_proveedor', e.target.value)} disabled={c.estado_compra === 'anulada'} style={{ minWidth: 80 }} />
-                        </td>
-                        <td>
-                          <input value={l.descripcion_original ?? ''} className={inc(l, 'descripcion_original')} onChange={(e) => cambiarLinea(i, 'descripcion_original', e.target.value)} disabled={c.estado_compra === 'anulada'} />
-                        </td>
-                        <td>
-                          <input value={l.unidad_compra} disabled={!editable} onChange={(e) => cambiarLinea(i, 'unidad_compra', e.target.value)} style={{ width: 70 }} />
-                        </td>
-                        <td>
-                          <input inputMode="numeric" className={`num ${inc(l, 'cantidad_comprada')}`} disabled={!editable} value={l.cantidad_comprada ?? ''} onChange={(e) => cambiarLinea(i, 'cantidad_comprada', e.target.value ? Number(e.target.value.replace(/\D/g, '')) || null : null)} style={{ width: 60 }} />
-                        </td>
-                        <td>
-                          <input inputMode="decimal" className={`num ${inc(l, 'costo_unitario_origen')}`} disabled={!editable} value={l.costo_unitario_origen ?? ''} onChange={(e) => cambiarLinea(i, 'costo_unitario_origen', decimal(e.target.value))} style={{ width: 90 }} />
-                        </td>
-                        <td>
-                          <input inputMode="decimal" className={`num ${inc(l, 'importe_linea_origen')}`} disabled={!editable} value={l.importe_linea_origen ?? ''} onChange={(e) => cambiarLinea(i, 'importe_linea_origen', decimal(e.target.value))} style={{ width: 90 }} />
-                        </td>
-                        <td>
-                          <input inputMode="decimal" className={`num ${inc(l, 'descuento_pct')}`} disabled={!editable} value={l.descuento_pct ?? ''} placeholder={d.regla_proveedor?.descuento_pct ?? ''} onChange={(e) => cambiarLinea(i, 'descuento_pct', decimal(e.target.value))} style={{ width: 60 }} />
-                        </td>
-                        {cab.metodo_prorrateo === 'manual' && (
-                          <td>
-                            <CampoPesos valor={l.envio_manual_cent} disabled={!editable} onCambio={(v) => cambiarLinea(i, 'envio_manual_cent', v)} className="num" />
-                          </td>
-                        )}
-                        <td className="num calc">{rd(l.costo_unitario_neto_cent)}</td>
-                        <td className="num calc">{rd(l.envio_unitario_cent)}</td>
-                        {cab.metodo_prorrateo !== 'manual' && <td className="num calc">{rd(l.envio_linea_cent)}</td>}
-                        <td className="num calc">
-                          <strong>{rd(l.costo_unitario_total_cent)}</strong>
-                        </td>
-                        <td className="num calc">
-                          {(() => {
-                            const idl = l.id_linea_compra;
-                            const ajustado = idl ? (sugeridos[idl] ?? null) : null;
-                            const efectivo = ajustado ?? l.precio_sugerido_cent ?? null;
-                            if (!idl) return l.precio_sugerido_cent != null ? rd(l.precio_sugerido_cent) : '—';
-                            return (
-                              <div className="sugerido-celda">
-                                {editable ? (
-                                  <CampoPesos
-                                    valor={efectivo}
-                                    placeholder="—"
-                                    className={`num${ajustado != null ? ' ajustado' : ''}`}
-                                    onCambio={(v) => {
-                                      setSugeridos((x) => ({ ...x, [idl]: v === l.precio_sugerido_cent ? null : v }));
-                                      setPreciosSucios(true);
-                                    }}
-                                  />
-                                ) : (
-                                  <span>{rd(efectivo)}</span>
-                                )}
-                                {ajustado != null && (
-                                  <small className="tenue">
-                                    Ajustado. Calculado: {rd(l.precio_sugerido_cent)}{' '}
-                                    {editable && (
-                                      <button className="enlace" onClick={() => { setSugeridos((x) => ({ ...x, [idl]: null })); setPreciosSucios(true); }}>
-                                        usar calculado
-                                      </button>
-                                    )}
-                                  </small>
-                                )}
-                                {efectivo != null && c.estado_compra !== 'anulada' && (
-                                  <button className="enlace" title="Copiar el sugerido como precio final (debe aprobarlo con el botón)" onClick={() => { setPrecios((x) => ({ ...x, [idl]: efectivo })); setPreciosSucios(true); }}>
-                                    copiar a precio final
-                                  </button>
-                                )}
+            {sucio && <div className="aviso alerta">Hay cambios sin guardar: los importes calculados y el desglose se actualizan al tocar «Guardar y recalcular».</div>}
+            {esMovil ? (
+              <div className="lineas-tarjetas">
+                {lineas.map((l, i) => {
+                  const f = camposLinea(l, i);
+                  return (
+                    <div className="linea-tarjeta" key={l.id_linea_compra ?? `n${i}`}>
+                      <div className="linea-tarjeta-cabeza">
+                        <strong>#{i + 1}</strong> {f.avisos}
+                        <span style={{ flex: 1 }} />
+                        {f.revisado}
+                        {f.quitar}
+                      </div>
+                      <label className="campo ancho"><span>Código Lunett</span>{f.codigo}</label>
+                      <label className="campo ancho"><span>Descripción</span>{f.descripcion}</label>
+                      <div className="linea-tarjeta-campos">
+                        <label className="campo"><span>Cód. proveedor</span>{f.codProv}</label>
+                        <label className="campo"><span>Unidad</span>{f.unidad}</label>
+                        <label className="campo"><span>Cantidad</span>{f.cantidad}</label>
+                        <label className="campo"><span>Costo unit. ({mon})</span>{f.costo}</label>
+                        <label className="campo"><span>Importe línea</span>{f.importe}</label>
+                        <label className="campo"><span>Desc. %</span>{f.descuento}</label>
+                        {cab.metodo_prorrateo === 'manual' && <label className="campo"><span>Envío línea RD$</span>{f.envioManual}</label>}
+                      </div>
+                      <dl className="linea-tarjeta-calc">
+                        <dt>Neto unit.</dt><dd>{rd(l.costo_unitario_neto_cent)}</dd>
+                        <dt>Envío unit.</dt><dd>{rd(l.envio_unitario_cent)}</dd>
+                        <dt>Envío línea</dt><dd>{rd(l.envio_linea_cent)}</dd>
+                        <dt>{tituloCosto}</dt><dd><strong>{rd(l.costo_unitario_total_cent)}</strong></dd>
+                      </dl>
+                      <div className="linea-tarjeta-campos">
+                        <label className="campo"><span>Sugerido</span>{f.sugerido}</label>
+                        <label className="campo"><span>Precio final</span>{f.final}</label>
+                      </div>
+                      {f.botonDesglose}
+                      {abiertos[clave(l, i)] && f.desglose}
+                      {verTraza && f.traza}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="tabla-contenedor tabla-fija">
+                <table className="editable tabla-productos">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Código Lunett</th>
+                      <th className="col-desc">Descripción</th>
+                      {todasColumnas && <th>Unidad</th>}
+                      <th className="num">Cant.</th>
+                      <th className="num">Costo unit. ({mon})</th>
+                      {todasColumnas && <th className="num">Importe línea</th>}
+                      {todasColumnas && <th className="num">Desc. %</th>}
+                      {cab.metodo_prorrateo === 'manual' && <th className="num">Envío línea RD$</th>}
+                      {todasColumnas && <th className="num">Neto unit.</th>}
+                      <th className="num">Envío unit.</th>
+                      {todasColumnas && cab.metodo_prorrateo !== 'manual' && <th className="num" title="Envío asignado a la línea completa, con el ajuste de centavos">Envío línea</th>}
+                      <th className="num" title={tituloCostoLargo}>{tituloCosto}</th>
+                      <th className="num" title="Puede escribir su propio sugerido: se guarda y no se pierde al recalcular">Sugerido</th>
+                      <th className="num">Precio final</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lineas.map((l, i) => {
+                      const f = camposLinea(l, i);
+                      const abierto = abiertos[clave(l, i)];
+                      return (
+                        <Fragment key={l.id_linea_compra ?? `n${i}`}>
+                          <tr>
+                            <td className="tenue col-num">
+                              <div className="col-num-caja">
+                                <div>
+                                  {i + 1}
+                                  {f.avisos}
+                                </div>
+                                {f.quitar}
+                                {f.revisado}
                               </div>
-                            );
-                          })()}
-                        </td>
-                        <td>
-                          {l.id_linea_compra ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                <CampoPesos valor={p ?? null} placeholder="Pendiente" disabled={c.estado_compra === 'anulada'} onCambio={(v) => { setPrecios((x) => ({ ...x, [l.id_linea_compra!]: v })); setPreciosSucios(true); }} className="num" />
-                                {l.precio_estado === 'aprobado' && p === l.precio_venta_final_cent && <span title={`Aprobado ${fechaHora(l.precio_aprobado_en)}`}>✓</span>}
-                              </div>
-                              {p != null && !(l.precio_estado === 'aprobado' && p === l.precio_venta_final_cent) && (
-                                <small className="tenue">
-                                  Sin aprobar{l.precio_estado === 'aprobado' ? ` (aprobado: ${rd(l.precio_venta_final_cent)})` : ''}
-                                </small>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="tenue">Guarde primero</span>
-                          )}
-                        </td>
-                        {editable && (
-                          <td>
-                            <button
-                              className="mini peligro"
-                              title="Quitar línea"
-                              onClick={() => {
-                                setLineas((ls) => ls.filter((_, j) => j !== i));
-                                setSucio(true);
-                              }}
-                            >
-                              ✕
-                            </button>
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                  {verTraza &&
-                    lineas.map(
-                      (l, i) =>
-                        l.calculo_traza &&
-                        l.calculo_traza.length > 0 && (
-                          <tr key={`t${i}`}>
-                            <td colSpan={16}>
-                              <strong>
-                                Línea {i + 1} {l.codigo_proveedor ?? ''}
-                              </strong>
-                              <ul className="traza">
-                                {l.calculo_traza.map((x, k) => (
-                                  <li key={k}>{x}</li>
-                                ))}
-                              </ul>
                             </td>
+                            <td className="celda-codigo">{f.codigo}</td>
+                            <td className="col-desc">
+                              {f.descripcion}
+                              <div className="ref-prov"><span className="tenue">Ref. prov.</span>{f.codProv}</div>
+                            </td>
+                            {todasColumnas && <td>{f.unidad}</td>}
+                            <td>{f.cantidad}</td>
+                            <td>{f.costo}</td>
+                            {todasColumnas && <td>{f.importe}</td>}
+                            {todasColumnas && <td>{f.descuento}</td>}
+                            {cab.metodo_prorrateo === 'manual' && <td>{f.envioManual}</td>}
+                            {todasColumnas && <td className="num calc">{rd(l.costo_unitario_neto_cent)}</td>}
+                            <td className="num calc">{rd(l.envio_unitario_cent)}</td>
+                            {todasColumnas && cab.metodo_prorrateo !== 'manual' && <td className="num calc">{rd(l.envio_linea_cent)}</td>}
+                            <td className="num calc">
+                              <strong>{rd(l.costo_unitario_total_cent)}</strong>
+                            </td>
+                            <td className="num calc">
+                              {f.sugerido}
+                              {f.botonDesglose}
+                            </td>
+                            <td>{f.final}</td>
                           </tr>
-                        ),
-                    )}
-                </tbody>
-              </table>
-            </div>
+                          {(abierto || verTraza) && (
+                            <tr className="fila-desglose">
+                              <td colSpan={20}>
+                                {abierto && f.desglose}
+                                {verTraza && f.traza}
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <div className="acciones">
               {editable && (
                 <button
@@ -922,7 +1091,7 @@ export default function CompraDetalle() {
               </div>
             )}
             <p className="tenue">
-              <small>El precio sugerido nunca sustituye al final por sí solo: haga clic en él para copiarlo y apruébelo. Cambiar un precio no vuelve a registrar la compra ni toca el inventario.</small>
+              <small>El precio sugerido nunca sustituye al final por sí solo: cópielo o escriba el suyo y apruébelo. Cambiar un precio no vuelve a registrar la compra ni toca el inventario.</small>
             </p>
           </div>
 
