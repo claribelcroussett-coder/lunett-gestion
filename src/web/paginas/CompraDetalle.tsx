@@ -182,24 +182,38 @@ export default function CompraDetalle() {
   if (!d) return <Cargando error={error} />;
   const c = d.compra;
   const f3 = c.formula_precio === 3;
-  const BotonFormula = () => (
-    <div className="aviso alerta">
-      Este borrador conserva la fórmula con la que se creó. La fórmula vigente es: costo = neto + impuesto de compra no incluido; base = costo × 2; sugerido = base + envío + empaque + % tarjeta y % impuesto para precio sobre la base.
-      <div className="acciones">
-        <button
-          disabled={ocupado || sucio}
-          onClick={async () => {
-            if (!confirm('¿Usar la fórmula vigente en este borrador?\n\nCosto unitario = neto + impuesto de compra no incluido.\nBase = costo × 2.\nSugerido = base + envío + empaque + % tarjeta y % impuesto para precio sobre la base.\n\nSe recalcula con los datos guardados. Los precios finales no cambian y no se vuelve a leer la factura.')) return;
-            const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/formula-vigente`)).catch(() => undefined);
-            if (r) setDatos(r);
-          }}
-        >
+  const editable = EDITABLE.has(c.estado_compra);
+  const formulaAnterior = c.origen !== 'excel' && !f3;
+  /** Pasa SOLO este borrador a la fórmula vigente. Si hay cambios sin guardar (incluidos precios), los guarda antes. */
+  async function usarFormulaVigente() {
+    const pendientes = sucio || preciosSucios;
+    if (
+      !confirm(
+        '¿Usar la fórmula vigente SOLO en este borrador?\n\nCosto unitario = neto + impuesto de compra no incluido.\nBase = costo × 2.\nSugerido = base + envío + empaque + % tarjeta y % impuesto para precio sobre la base.\n\n' +
+          (pendientes ? 'Primero se guardan los cambios que escribió. ' : '') +
+          'Sus sugeridos ajustados y precios finales se conservan. No cambia otras compras, no crea otra compra y no vuelve a leer la factura.',
+      )
+    )
+      return;
+    if (pendientes && !(await guardar())) return;
+    const r = await ejecutar(() => api<Detalle>('POST', `/api/compras/${id}/formula-vigente`), 'Este borrador usa ahora la fórmula vigente.').catch(() => undefined);
+    if (r) setDatos(r);
+  }
+  const BotonFormula = () =>
+    editable ? (
+      <div className="aviso alerta siguiente-paso">
+        <span>
+          <strong>Este borrador usa la fórmula anterior ({c.formula_precio === 2 ? '2' : '1'}).</strong> La vigente: costo = neto + impuesto de compra no incluido; base = costo × 2; sugerido = base + envío + empaque + % tarjeta y % impuesto para precio sobre la base.
+        </span>
+        <button className="oro" disabled={ocupado} onClick={usarFormulaVigente}>
           Usar la fórmula vigente en este borrador
         </button>
       </div>
-    </div>
-  );
-  const editable = EDITABLE.has(c.estado_compra);
+    ) : (
+      <div className="aviso info">
+        Esta compra usa la fórmula anterior ({c.formula_precio === 2 ? '2' : '1'}) y está <strong>{c.estado_compra === 'confirmada' ? 'confirmada' : c.estado_compra === 'anulada' ? 'anulada' : c.estado_compra}</strong>: sus costos quedaron fijos y la fórmula no se puede cambiar. Solo los borradores (en borrador o en revisión) se pueden pasar a la fórmula vigente.
+      </div>
+    );
   const confirmada = c.estado_compra === 'confirmada' || c.estado_compra === 'referencia_historica';
   const mon = (cab.moneda || 'DOP').toUpperCase();
   const t = d.calculo.totales;
@@ -226,11 +240,12 @@ export default function CompraDetalle() {
     return lista;
   }
 
-  async function guardar() {
+  /** Guarda cabecera, líneas y ajustes de precio. Devuelve true si se guardó. */
+  async function guardar(): Promise<boolean> {
     const malos = lineas.flatMap((l, i) => (['costo_unitario_origen', 'importe_linea_origen', 'descuento_pct'] as const).filter((k) => !valido(l[k])).map((k) => `línea ${i + 1}: ${k}`));
     if (malos.length || !valido(cab.tasa_cambio_dop ?? null) || !valido(cab.impuesto_pct ?? null) || !valido(cab.tarjeta_pct ?? null) || !valido(cab.impuesto_venta_pct ?? null)) {
       avisar(`Revise los números (use punto decimal): ${malos.join(', ')}`, true);
-      return;
+      return false;
     }
     const campos = editable
       ? ['numero_factura', 'fecha_compra', 'secuencia_compra', 'moneda', 'tasa_cambio_dop', 'subtotal_mercancia_cent', 'descuento_general_cent', 'envio_total_cent', 'otros_cargos_cent', 'impuestos_factura_cent', 'total_pagado_cent', 'metodo_prorrateo', 'impuesto_tratamiento', 'impuesto_pct', 'empaque_unitario_cent', 'tarjeta_pct', 'impuesto_venta_pct', 'referencia_invoice_manager', 'notas', 'proveedor']
@@ -239,7 +254,7 @@ export default function CompraDetalle() {
     for (const k of campos) if (cab[k] !== c[k]) cuerpo[k] = cab[k] === '' ? null : cab[k];
     for (const k of ['descuento_general_cent', 'envio_total_cent', 'otros_cargos_cent']) if (k in cuerpo && cuerpo[k] === null) cuerpo[k] = 0;
     if ('moneda' in cuerpo) cuerpo.moneda = String(cuerpo.moneda ?? 'DOP').toUpperCase();
-    await ejecutar(async () => {
+    const ok = await ejecutar(async () => {
       let r: Detalle | null = null;
       if (Object.keys(cuerpo).length) r = await api<Detalle>('PATCH', `/api/compras/${id}`, cuerpo);
       const cambiadas = JSON.stringify(lineas) !== JSON.stringify(d!.lineas);
@@ -271,7 +286,9 @@ export default function CompraDetalle() {
       if (ajustes.length) r = await api<Detalle>('POST', `/api/compras/${id}/ajustes-precio`, { ajustes });
       if (r) setDatos(r);
       setBloqueos(null);
-    }, 'Cambios guardados y costos recalculados.').catch(() => {});
+      return true;
+    }, 'Cambios guardados y costos recalculados.').catch(() => false);
+    return ok === true;
   }
 
   async function confirmar(aceptarDuplicado = false) {
@@ -357,6 +374,7 @@ export default function CompraDetalle() {
         )}
       </Cabecera>
 
+      {formulaAnterior && <BotonFormula />}
       {d.mensaje && <div className="aviso info">{d.mensaje}</div>}
       {d.calculo_sin_guardar && (
         <div className="aviso alerta siguiente-paso">
@@ -523,7 +541,7 @@ export default function CompraDetalle() {
               </p>
             ) : c.formula_precio === 2 ? (
               <>
-              {editable && <BotonFormula />}
+              {formulaAnterior && <BotonFormula />}
               <p className="tenue">
                 <small>
                   <strong>Costo del producto</strong> = solo el costo neto de compra. <strong>Base</strong> = costo neto × 2. <strong>Sugerido</strong> = base + envío por unidad + empaque por unidad + base × % impuesto + base × % tarjeta. Sin redondeo: usted ajusta y aprueba el precio final. El envío y el empaque no aumentan el costo del inventario. El envío sí cuenta en el total pagado de la factura; el empaque no, y no crea gastos.
@@ -532,7 +550,7 @@ export default function CompraDetalle() {
               </>
             ) : (
               <>
-                {editable && <BotonFormula />}
+                {formulaAnterior && <BotonFormula />}
             <p className="tenue">
               <small>
                 <strong>Costo unitario</strong> = costo neto + envío por unidad (sin empaque). <strong>Base</strong> = costo unitario × 2. <strong>Sugerido</strong> = base + base × % tarjeta + base × % impuesto + empaque por unidad. Sin redondeo: usted ajusta y aprueba el precio final. El empaque es solo una referencia para el precio: no suma al costo del inventario, al total de la factura ni a su cuadre, y no crea gastos.

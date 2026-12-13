@@ -205,7 +205,8 @@ cambiar cualquier regla de negocio. Responde a la propietaria en español, trat�
 
 | Commit | Fecha (UTC) | Cambio |
 |---|---|---|
-| (siguiente) | 13/12/2026 | Ajustes de precio guardados, reparto del envío con líneas incompletas, desglose igual a la tabla, versión visible |
+| (siguiente) | 13/12/2026 | Botón de fórmula vigente visible arriba de la compra; guarda los cambios antes de convertir |
+| `a780155` | 13/12/2026 | Ajustes de precio guardados, reparto del envío con líneas incompletas, desglose igual a la tabla, versión visible |
 | `d0c952c` | 13/12/2026 | PDF interno de compra para probar Purchase Auto-Entry de IM (solo lectura) |
 | `c862c08` | 12/12/2026 | Solo documentación: estado por función, exportación de compras a IM (no existe), pendientes de WhatAlo |
 | `9822e1c` | 12/12/2026 | Solo documentación: continuidad completa (`docs/01`–`07`) |

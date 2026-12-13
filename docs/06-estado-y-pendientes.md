@@ -73,6 +73,10 @@ Estado del código en el commit `d0c9e43` (11/12/2026, 23:26 UTC).
 - El envío salía en RD$0.00 con RD$390 escritos. La causa probable: una línea incompleta (sin cantidad o sin costo) anulaba el reparto en todas. Ya está corregido. Otra posibilidad es que el envío no se hubiera guardado.
 - El desglose mostraba un joyero que la tabla no tenía: el desglose venía de lo guardado y la tabla de lo editado. Ahora, con cambios sin guardar, aparece un aviso y solo se muestran las líneas de la tabla.
 - Para pasarlo a la fórmula vigente: botón «Usar la fórmula vigente en este borrador» (solo ese borrador).
+- **Después (`a780155`):** la propietaria confirmó que esa versión estaba publicada, pero no encontraba el botón.
+  - Antes solo estaba dentro de la tarjeta «Precio sugerido», quedaba gris y sin explicación si había cambios sin guardar, y no se mostraba si la compra no estaba en borrador o en revisión.
+  - Ahora es un aviso arriba de la compra con el botón siempre activo. Si hay cambios sin guardar, incluidos precios escritos, los guarda primero y después cambia la fórmula, conservando los ajustes.
+  - Si la compra no es un borrador (por ejemplo, confirmada), el aviso explica que su fórmula no se puede cambiar.
 
 ### Notas anteriores
 
