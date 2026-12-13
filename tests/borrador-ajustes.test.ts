@@ -137,3 +137,48 @@ describe('Ajustes de precio guardados antes de confirmar', () => {
     expect(r.status).toBe(409);
   });
 });
+
+describe('Envío repartido por valor neto (cantidad × costo neto unitario)', () => {
+  it('reparte RD$390 exactos; al quitar una línea se redistribuyen entre las restantes; no entra al costo ni se multiplica por dos', async () => {
+    const e = await crearEntorno({});
+    const db = e.ctx.db;
+    const id = borradorAnterior(e, [...LINEAS, { desc: 'Joyero', cant: 2, costo: '180' }]);
+    await e.pedir('POST', `/api/compras/${id}/formula-vigente`);
+    const lineas = (await e.pedir('GET', `/api/compras/${id}`)).json.lineas;
+    const aprobadaAntes = db.prepare('SELECT precio_venta_final_cent, precio_estado FROM lineas_compra WHERE id_compra=?').all(id);
+    let d = (await e.pedir('PATCH', `/api/compras/${id}`, { metodo_prorrateo: 'valor' })).json;
+    d = (await e.pedir('POST', `/api/compras/${id}/recalcular`)).json;
+    // Valores netos: 1,800 + 1,300 + 1,750 + 360 = 5,210.
+    expect(d.lineas.reduce((a: number, l: any) => a + l.envio_linea_cent, 0)).toBe(39000);
+    expect(d.calculo.totales.envio_repartido_cent).toBe(39000);
+    const conJoyero = d.lineas.map((l: any) => l.envio_linea_cent);
+    expect(conJoyero[0]).toBe(13474); // 39,000 × 1,800 / 5,210 = 13,474.09
+
+    // Quitar el joyero y guardar: los RD$390 se redistribuyen entre las 3 líneas restantes (valor 4,850).
+    d = (await e.pedir('PUT', `/api/compras/${id}/lineas`, {
+      lineas: lineas.slice(0, 3).map((l: any) => ({ id_linea_compra: l.id_linea_compra, descripcion_original: l.descripcion_original, cantidad_comprada: l.cantidad_comprada, costo_unitario_origen: l.costo_unitario_origen, campos_inciertos: [] })),
+    })).json;
+    expect(d.lineas).toHaveLength(3);
+    const envios = d.lineas.map((l: any) => l.envio_linea_cent);
+    expect(envios.reduce((a: number, b: number) => a + b, 0)).toBe(39000);
+    expect(envios).toEqual([14474, 10454, 14072]); // 39,000 × 1,800/4,850; × 1,300/4,850; × 1,750/4,850, centavos ajustados
+    const l0 = d.lineas[0];
+    expect(l0.envio_unitario_cent).toBe(Math.round(14474 / 3)); // 4,825
+    expect(l0.costo_unitario_total_cent).toBe(60000); // el envío no entra al costo
+    // base = 600 × 2 = 1,200 (sin envío); sugerido = 1,200 + 48.25 + 130 + 84 + 216
+    expect(l0.desglose_precio.base_cent).toBe(120000);
+    expect(l0.precio_sugerido_cent).toBe(120000 + 4825 + 13000 + 8400 + 21600);
+    // Precios aprobados de las líneas que quedan, intactos.
+    expect(db.prepare('SELECT precio_venta_final_cent, precio_estado FROM lineas_compra WHERE id_compra=?').all(id)).toEqual(aprobadaAntes.slice(0, 3));
+  });
+
+  it('una línea incompleta no impide repartir entre las demás; las compras nuevas reparten por valor neto', async () => {
+    const e = await crearEntorno({});
+    const id = borradorAnterior(e, [...LINEAS, { desc: 'Sin costo', cant: 1, costo: null }]);
+    await e.pedir('PATCH', `/api/compras/${id}`, { metodo_prorrateo: 'valor' });
+    const d = (await e.pedir('GET', `/api/compras/${id}`)).json;
+    expect(d.lineas.slice(0, 3).reduce((a: number, l: any) => a + l.envio_linea_cent, 0)).toBe(39000);
+    const nueva = (await e.pedir('POST', '/api/compras', { proveedor: 'Medcrystal' })).json.id_compra;
+    expect((await e.pedir('GET', `/api/compras/${nueva}`)).json.compra.metodo_prorrateo).toBe('valor');
+  });
+});

@@ -337,8 +337,10 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     const suma = repEnvio.reduce((a, b) => a + b, 0);
     if (faltan > 0 && envioTotal !== 0) bloqueo('envio_manual_incompleto', `Reparto manual: faltan importes de envío en ${faltan} línea(s).`);
     if (suma !== envioTotal) bloqueo('envio_manual_no_cuadra', `Reparto manual: las líneas suman ${formatoRD(suma)} y el envío total es ${formatoRD(envioTotal)}.`);
-  } else if (envioTotal !== 0 && (metodo === 'cantidad' ? unidades > 0 : lineasValidas && !!tasaEfectiva)) {
-    // Por cantidad solo hacen falta las cantidades: una línea con el costo incompleto no impide repartir entre las demás.
+  } else if (envioTotal !== 0 && (metodo === 'cantidad' ? unidades > 0 : !!tasaEfectiva && pesosValor.some((p) => p.gt(0)))) {
+    // Por cantidad: peso = unidades. Por valor neto: peso = cantidad × costo neto unitario de cada línea.
+    // Solo participan las líneas que tiene la compra; una línea incompleta (sin cantidad o costo) pesa cero
+    // y no impide repartir entre las demás. repartirCentavos asigna el total exacto, ajustando los centavos.
     try {
       repEnvio = repartirCentavos(envioTotal, pesos);
     } catch (e) {
@@ -349,7 +351,7 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
   // 4) Otros cargos: mismo método que el envío (manual -> por cantidad, documentado en la traza)
   const otrosTotal = cab.otros_cargos_cent ?? 0;
   let repOtros: number[] = lineas.map(() => 0);
-  if (otrosTotal !== 0 && (metodo === 'valor' ? lineasValidas && !!tasaEfectiva : unidades > 0)) {
+  if (otrosTotal !== 0 && (metodo === 'valor' ? !!tasaEfectiva && pesosValor.some((p) => p.gt(0)) : unidades > 0)) {
     try {
       repOtros = repartirCentavos(otrosTotal, metodo === 'valor' ? pesosValor : pesosCantidad);
     } catch (e) {

@@ -32,7 +32,10 @@ Sugerido       = base + envío unitario + empaque unitario + (base × % tarjeta)
   - «Cobrado aparte: sumar al costo»: el importe de la factura se reparte entre las líneas por valor neto, al centavo y una sola vez. Si no hay importe, se usa el %.
   - «No aplica».
 - **Envío**, **empaque**, **% tarjeta** y **% impuesto para precio sugerido** se escriben en cada factura y admiten cero.
-  - El envío se reparte por cantidad, por valor neto o a mano, según la opción elegida. El reparto suma exactamente el total, con ajuste de centavos.
+  - **Reparto del envío (regla de la propietaria del 13/12/2026): por valor neto de compra** de las líneas que tiene la compra, es decir, cantidad × costo neto unitario. Es el método predeterminado de las compras nuevas. Se puede elegir otro (por cantidad o a mano) en cada factura.
+  - Si se quita una línea, el envío total se conserva completo y se redistribuye entre las restantes al «Guardar y recalcular». La línea quitada no participa.
+  - La suma por líneas es **exactamente** el envío total: los centavos sobrantes se asignan a las líneas con mayor resto. El envío por unidad es el de la línea ÷ cantidad, redondeado al centavo. La diferencia de redondeo queda anotada en la traza de la línea.
+  - El envío **no** entra al costo del inventario ni a la base (no se multiplica por dos): se suma una vez al sugerido.
 - El **% impuesto para precio sugerido** solo sirve para el precio. No cambia el costo, el inventario ni lo pagado al proveedor.
 - No hay redondeo comercial: el sugerido se calcula al centavo. La propietaria lo ajusta y lo **aprueba** como precio final.
 - El cálculo funciona aunque el código Lunett esté pendiente, para poder comparar antes de asignarlo.
@@ -91,7 +94,7 @@ Con el impuesto de compra **incluido**, el costo de A sería 100.00, la base 200
 - **Sugerido ajustado:** antes de confirmar puede escribir su propio sugerido en la tabla. Se guarda en `precio_sugerido_ajustado_cent`, recalcular nunca lo sobrescribe y el calculado sigue visible aparte («Ajustado. Calculado: …», botón «usar calculado»).
 - **Precio final propuesto:** el precio final escrito se guarda con «Guardar» **sin aprobarlo** (`precio_final_propuesto_cent`). El aprobado (`precio_venta_final_cent`) solo cambia con «Aprobar precios finales», que además borra el propuesto.
 - Ninguno de los dos exige código Lunett ni cambia costos, cantidades o inventario.
-- **Reparto del envío por cantidad:** se reparte entre las líneas con cantidad válida, aunque otra línea tenga el costo o la cantidad incompletos. Antes, una sola línea incompleta dejaba el envío en RD$0.00 en todas. Las líneas quitadas del borrador no cuentan.
+- **Reparto del envío:** por cantidad, entre las líneas con cantidad válida; por valor neto, entre las líneas con cantidad y costo. Una línea incompleta no impide repartir entre las demás; al completarla, se redistribuye. Antes, una sola línea incompleta dejaba el envío en RD$0.00 en todas. Las líneas quitadas del borrador no cuentan.
 - **Fórmula 3:** el sugerido es la suma exacta de las partes del desglose ya redondeadas al centavo. Así la tabla y el desglose muestran lo mismo.
 
 ## 2.3 Asignación de códigos Lunett

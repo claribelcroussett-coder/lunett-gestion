@@ -566,8 +566,8 @@ export default function CompraDetalle() {
               <label className="campo">
                 <span>Reparto del envío</span>
                 <select value={cab.metodo_prorrateo ?? 'cantidad'} disabled={!editable} onChange={(e) => cambiarCab('metodo_prorrateo', e.target.value)}>
+                  <option value="valor">Por valor neto (cantidad × costo neto)</option>
                   <option value="cantidad">Por cantidad</option>
-                  <option value="valor">Por valor neto</option>
                   <option value="manual">Manual</option>
                 </select>
               </label>
@@ -699,6 +699,7 @@ export default function CompraDetalle() {
                     {cab.metodo_prorrateo === 'manual' && <th className="num">Envío línea RD$</th>}
                     <th className="num">Neto unit.</th>
                     <th className="num">Envío unit.</th>
+                    {cab.metodo_prorrateo !== 'manual' && <th className="num" title="Envío asignado a la línea completa (cantidad × envío unitario, con el ajuste de centavos)">Envío línea</th>}
                     <th className="num" title={f3 ? 'Costo neto + impuesto de compra no incluido. Sin envío ni empaque' : c.formula_precio === 2 ? 'Solo costo neto: sin envío ni empaque' : c.empaque_separado ? 'Costo neto + envío. No incluye empaque' : 'Fórmula anterior: costo neto + envío + empaque'}>{f3 ? 'Costo unit.' : c.formula_precio === 2 ? 'Costo unit. (neto)' : c.empaque_separado ? 'Costo unit. (sin empaque)' : 'Costo unit. (incluye empaque)'}</th>
                     <th className="num" title="Puede escribir su propio sugerido: se guarda y no se pierde al recalcular">Sugerido</th>
                     <th className="num">Precio final</th>
@@ -788,6 +789,7 @@ export default function CompraDetalle() {
                         )}
                         <td className="num calc">{rd(l.costo_unitario_neto_cent)}</td>
                         <td className="num calc">{rd(l.envio_unitario_cent)}</td>
+                        {cab.metodo_prorrateo !== 'manual' && <td className="num calc">{rd(l.envio_linea_cent)}</td>}
                         <td className="num calc">
                           <strong>{rd(l.costo_unitario_total_cent)}</strong>
                         </td>
@@ -945,7 +947,16 @@ export default function CompraDetalle() {
                   )}
                   <tr>
                     <td>Envío repartido ({d.calculo.metodo_prorrateo === 'cantidad' ? 'por cantidad' : d.calculo.metodo_prorrateo === 'valor' ? 'por valor neto' : 'manual'})</td>
-                    <td className="num">{rd(t.envio_repartido_cent)}</td>
+                    <td className="num">
+                      {rd(t.envio_repartido_cent)}
+                      {(c.envio_total_cent ?? 0) !== 0 && (
+                        <div>
+                          <small className="tenue" style={t.envio_repartido_cent === c.envio_total_cent ? undefined : { color: '#a33' }}>
+                            {t.envio_repartido_cent === c.envio_total_cent ? `= envío total ${rd(c.envio_total_cent)} ✓` : `de ${rd(c.envio_total_cent)}: complete las líneas para repartirlo`}
+                          </small>
+                        </div>
+                      )}
+                    </td>
                   </tr>
                   {t.otros_repartidos_cent > 0 && (
                     <tr>
@@ -961,7 +972,7 @@ export default function CompraDetalle() {
                   )}
                   <tr>
                     <td>
-                      <strong>Costo total calculado</strong>
+                      <strong>Total de la compra calculado (incluye envío; no es costo de inventario)</strong>
                     </td>
                     <td className="num">
                       <strong>{rd(t.total_calculado_dop_cent)}</strong>

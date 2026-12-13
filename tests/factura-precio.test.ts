@@ -85,7 +85,7 @@ describe('Factura → borrador → precio → código (sin pasos automáticos)',
     // Corregir: quitar la línea ilegible y añadir otra escrita a mano.
     const lineas = d.lineas.slice(0, 2).map((l: Record<string, unknown>) => ({ id_linea_compra: l.id_linea_compra, codigo_proveedor: l.codigo_proveedor, descripcion_original: l.descripcion_original, unidad_compra: l.unidad_compra, cantidad_comprada: l.cantidad_comprada, costo_unitario_origen: l.costo_unitario_origen, importe_linea_origen: l.importe_linea_origen, campos_inciertos: [] }));
     lineas.push({ descripcion_original: 'Cadena fina', cantidad_comprada: 1, costo_unitario_origen: '60.00', campos_inciertos: [] } as never);
-    await e.pedir('PATCH', `/api/compras/${id}`, { subtotal_mercancia_cent: 161_000, total_pagado_cent: 167_000 });
+    await e.pedir('PATCH', `/api/compras/${id}`, { subtotal_mercancia_cent: 161_000, total_pagado_cent: 167_000, metodo_prorrateo: 'cantidad' });
     d = (await e.pedir('PUT', `/api/compras/${id}/lineas`, { lineas })).json;
 
     // Envío RD$60 por cantidad entre 5 unidades = RD$12 por unidad, guardado aparte; el costo del producto es solo el neto.

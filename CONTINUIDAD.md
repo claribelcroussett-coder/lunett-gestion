@@ -4,7 +4,7 @@ Punto de entrada para cualquier desarrollador o IA que continúe el proyecto sin
 
 - **Código documentado:** commit `d0c9e43` (rama `main`, 11/12/2026, 23:26 UTC). Los commits posteriores solo cambian documentación.
 - **Documentación:** actualizada el 12/12/2026.
-- **Estado de las pruebas:** 106 de 106 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
+- **Estado de las pruebas:** 108 de 108 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
 
 ## Qué leer primero
 
@@ -146,6 +146,7 @@ Base           = costo unitario × 2
 Sugerido       = base + envío unitario + empaque unitario + base × % tarjeta + base × % impuesto para precio sugerido
 ```
 
+- El envío se reparte **por valor neto** (cantidad × costo neto unitario) entre las líneas que tiene la compra, con la suma exacta. Es el predeterminado de las compras nuevas.
 - El envío y el empaque **no** forman parte del costo del inventario.
 - El envío sí cuenta en el total pagado; el empaque no, y no crea gastos.
 - Con el impuesto de compra incluido (el caso habitual), la base es «costo neto × 2».
@@ -185,7 +186,7 @@ precios, cantidades, inventario) ni hagas recálculos o migraciones de datos sin
 propietaria; las migraciones solo agregan columnas o tablas; consultar no guarda; nada se asigna,
 aprueba, confirma ni sincroniza solo; cada compra conserva su fórmula (compras.formula_precio); fechas
 en día/mes/año; nunca escribas secretos en el código, los registros ni la documentación. Cada commit
-en main se publica en Railway: ejecuta npm test (106 pruebas), npx tsc --noEmit y npm run build antes
+en main se publica en Railway: ejecuta npm test (108 pruebas), npx tsc --noEmit y npm run build antes
 de subir.
 
 Fórmula vigente (versión 3): costo = neto + impuesto de compra no incluido; base = costo × 2;
@@ -205,7 +206,8 @@ cambiar cualquier regla de negocio. Responde a la propietaria en español, trat�
 
 | Commit | Fecha (UTC) | Cambio |
 |---|---|---|
-| (siguiente) | 13/12/2026 | Botón de fórmula vigente visible arriba de la compra; guarda los cambios antes de convertir |
+| (siguiente) | 13/12/2026 | Envío por valor neto como predeterminado; envío por línea visible con suma exacta |
+| `2fcfdf9` | 13/12/2026 | Botón de fórmula vigente visible arriba de la compra; guarda los cambios antes de convertir |
 | `a780155` | 13/12/2026 | Ajustes de precio guardados, reparto del envío con líneas incompletas, desglose igual a la tabla, versión visible |
 | `d0c952c` | 13/12/2026 | PDF interno de compra para probar Purchase Auto-Entry de IM (solo lectura) |
 | `c862c08` | 12/12/2026 | Solo documentación: estado por función, exportación de compras a IM (no existe), pendientes de WhatAlo |

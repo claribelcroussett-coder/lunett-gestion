@@ -77,6 +77,7 @@ Estado del código en el commit `d0c9e43` (11/12/2026, 23:26 UTC).
   - Antes solo estaba dentro de la tarjeta «Precio sugerido», quedaba gris y sin explicación si había cambios sin guardar, y no se mostraba si la compra no estaba en borrador o en revisión.
   - Ahora es un aviso arriba de la compra con el botón siempre activo. Si hay cambios sin guardar, incluidos precios escritos, los guarda primero y después cambia la fórmula, conservando los ajustes.
   - Si la compra no es un borrador (por ejemplo, confirmada), el aviso explica que su fórmula no se puede cambiar.
+- **Reparto del envío:** la propietaria pidió repartir los RD$390 por valor neto (cantidad × costo neto unitario) entre las líneas que queden. En su borrador hay que elegir «Por valor neto» en «Reparto del envío» y guardar. Las compras nuevas ya lo traen por defecto.
 
 ### Notas anteriores
 

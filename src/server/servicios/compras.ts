@@ -181,8 +181,9 @@ export interface DatosCabecera {
 export function crearCompra(db: DB, datos: DatosCabecera & { origen: Compra['origen']; documento_original?: string | null; huella_archivo?: string | null; extraccion_estado?: string }, usuarioId: number | null): number {
   const r = db
     .prepare(
-      `INSERT INTO compras (proveedor, proveedor_id, numero_factura, fecha_compra, moneda, origen, documento_original, huella_archivo, extraccion_estado, estado_compra, empaque_separado, formula_precio)
-       VALUES (?,?,?,?,?,?,?,?,?, 'borrador', 1, 3)`,
+      // Compras nuevas: fórmula vigente (3), empaque aparte y envío repartido por valor neto (cantidad × costo neto unitario).
+      `INSERT INTO compras (proveedor, proveedor_id, numero_factura, fecha_compra, moneda, origen, documento_original, huella_archivo, extraccion_estado, estado_compra, empaque_separado, formula_precio, metodo_prorrateo)
+       VALUES (?,?,?,?,?,?,?,?,?, 'borrador', 1, 3, 'valor')`,
     )
     .run(
       datos.proveedor ?? null,
