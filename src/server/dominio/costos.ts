@@ -145,7 +145,9 @@ export function precioSugeridoFactura(e: { neto_cent: number; envio_unitario_cen
     impuesto_pct: e.impuesto_pct.toString(),
     impuesto_cent: c(impuesto),
     empaque_cent: e.empaque_cent,
-    sugerido_cent: c(total),
+    // Fórmula vigente (3): el sugerido es la suma exacta de las partes ya redondeadas al centavo, para que el desglose
+    // y la tabla muestren los mismos importes. Las fórmulas anteriores conservan su cálculo.
+    sugerido_cent: formula === 3 ? c(base) + e.envio_unitario_cent + e.empaque_cent + c(tarjeta) + c(impuesto) : c(total),
     formula,
     ...(formula === 3 ? { impuesto_compra_cent: impCompra, costo_cent: costo } : {}),
   };
@@ -335,7 +337,8 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
     const suma = repEnvio.reduce((a, b) => a + b, 0);
     if (faltan > 0 && envioTotal !== 0) bloqueo('envio_manual_incompleto', `Reparto manual: faltan importes de envío en ${faltan} línea(s).`);
     if (suma !== envioTotal) bloqueo('envio_manual_no_cuadra', `Reparto manual: las líneas suman ${formatoRD(suma)} y el envío total es ${formatoRD(envioTotal)}.`);
-  } else if (envioTotal !== 0 && lineasValidas && (metodo === 'cantidad' || tasaEfectiva)) {
+  } else if (envioTotal !== 0 && (metodo === 'cantidad' ? unidades > 0 : lineasValidas && !!tasaEfectiva)) {
+    // Por cantidad solo hacen falta las cantidades: una línea con el costo incompleto no impide repartir entre las demás.
     try {
       repEnvio = repartirCentavos(envioTotal, pesos);
     } catch (e) {
@@ -346,7 +349,7 @@ export function calcularCompra(cab: CabeceraEntrada, lineas: LineaEntrada[], reg
   // 4) Otros cargos: mismo método que el envío (manual -> por cantidad, documentado en la traza)
   const otrosTotal = cab.otros_cargos_cent ?? 0;
   let repOtros: number[] = lineas.map(() => 0);
-  if (otrosTotal !== 0 && lineasValidas) {
+  if (otrosTotal !== 0 && (metodo === 'valor' ? lineasValidas && !!tasaEfectiva : unidades > 0)) {
     try {
       repOtros = repartirCentavos(otrosTotal, metodo === 'valor' ? pesosValor : pesosCantidad);
     } catch (e) {

@@ -6,7 +6,7 @@ import { ErrorUsuario } from '../servicios/documentos.js';
 import {
   obtenerCompra, lineasDe, actualizarCabecera, guardarLineas, recalcular, confirmarCompra, aprobarPrecios,
   anularCompra, buscarDuplicados, crearCompra, reglaDeProveedor,
-  usarFormulaVigente,
+  usarFormulaVigente, guardarAjustesPrecio,
 } from '../servicios/compras.js';
 import { recibirFactura, extraerEnCompra } from '../servicios/facturas.js';
 import { extraccionConfigurada } from '../servicios/extraccion.js';
@@ -226,6 +226,18 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
     const op = z.object({ aceptarDiferencia: z.boolean().optional(), aceptarDuplicado: z.boolean().optional() }).parse(req.body ?? {});
     const r = confirmarCompra(ctx.db, id, op, usuarioId(req));
     return { ...detalleCompra(ctx, id), ya_confirmada: r.ya_confirmada };
+  });
+
+  /** Guarda sugeridos ajustados y precios finales propuestos, sin aprobarlos ni recalcular costos. */
+  app.post('/api/compras/:id/ajustes-precio', async (req) => {
+    const id = Number((req.params as { id: string }).id);
+    const precio = z.number().int().positive().nullable().optional();
+    const { ajustes } = z
+      .object({ ajustes: z.array(z.object({ id_linea_compra: z.number().int(), precio_sugerido_ajustado_cent: precio, precio_final_propuesto_cent: precio }).strict()).max(500) })
+      .strict()
+      .parse(req.body);
+    const cambios = guardarAjustesPrecio(ctx.db, id, ajustes, usuarioId(req));
+    return { ...detalleCompra(ctx, id), cambios };
   });
 
   app.post('/api/compras/:id/precios', async (req) => {

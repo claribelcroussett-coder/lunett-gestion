@@ -4,7 +4,7 @@ Punto de entrada para cualquier desarrollador o IA que continúe el proyecto sin
 
 - **Código documentado:** commit `d0c9e43` (rama `main`, 11/12/2026, 23:26 UTC). Los commits posteriores solo cambian documentación.
 - **Documentación:** actualizada el 12/12/2026.
-- **Estado de las pruebas:** 101 de 101 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
+- **Estado de las pruebas:** 106 de 106 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
 
 ## Qué leer primero
 
@@ -47,6 +47,8 @@ Está publicada en Railway desde la rama `main`, con los datos en un volumen mon
 | Prorrateo del envío y fórmula de precio versión 3 con desglose | Sí | auto, celular | Sí |
 | Botón «Usar la fórmula vigente en este borrador» | Sí | auto, celular | Sí. **No consta** si la propietaria lo usó en su borrador de Medcrystal |
 | Aprobar precios, buscador de códigos y secuencia por proveedor | Sí | auto, celular | Sí |
+| Sugerido y precio final editables y guardados sin aprobar (se conservan al recalcular y reabrir; no exigen código) | Sí | auto, navegador | Sí |
+| Versión publicada visible (menú lateral, «Versión: …», desde `RAILWAY_GIT_COMMIT_SHA`) y etiqueta de fórmula en cada compra | Sí | navegador | Sí. **No verificado** que Railway entregue la variable |
 | Confirmar y anular compras (con entrada e inversión de inventario) | Sí | auto | Sí |
 | Importación histórica del Excel | Sí | auto; copia local del Excel real | Sí. **No consta** si ya se importó en producción |
 | Catálogo, componentes y fotos | Sí | auto | Sí |
@@ -183,7 +185,7 @@ precios, cantidades, inventario) ni hagas recálculos o migraciones de datos sin
 propietaria; las migraciones solo agregan columnas o tablas; consultar no guarda; nada se asigna,
 aprueba, confirma ni sincroniza solo; cada compra conserva su fórmula (compras.formula_precio); fechas
 en día/mes/año; nunca escribas secretos en el código, los registros ni la documentación. Cada commit
-en main se publica en Railway: ejecuta npm test (101 pruebas), npx tsc --noEmit y npm run build antes
+en main se publica en Railway: ejecuta npm test (106 pruebas), npx tsc --noEmit y npm run build antes
 de subir.
 
 Fórmula vigente (versión 3): costo = neto + impuesto de compra no incluido; base = costo × 2;
@@ -203,7 +205,8 @@ cambiar cualquier regla de negocio. Responde a la propietaria en español, trat�
 
 | Commit | Fecha (UTC) | Cambio |
 |---|---|---|
-| (siguiente) | 13/12/2026 | PDF interno de compra para probar Purchase Auto-Entry de IM (solo lectura) |
+| (siguiente) | 13/12/2026 | Ajustes de precio guardados, reparto del envío con líneas incompletas, desglose igual a la tabla, versión visible |
+| `d0c952c` | 13/12/2026 | PDF interno de compra para probar Purchase Auto-Entry de IM (solo lectura) |
 | `c862c08` | 12/12/2026 | Solo documentación: estado por función, exportación de compras a IM (no existe), pendientes de WhatAlo |
 | `9822e1c` | 12/12/2026 | Solo documentación: continuidad completa (`docs/01`–`07`) |
 | `d0c9e43` | 11/12/2026 23:26 | Fórmula 3: impuesto de compra en el costo; % impuesto solo para el precio; «Otros cargos» oculto |

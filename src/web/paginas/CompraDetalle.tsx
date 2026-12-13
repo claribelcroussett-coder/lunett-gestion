@@ -25,6 +25,8 @@ interface Linea {
   ajuste_redondeo_cent?: number | null;
   precio_sugerido_cent?: number | null;
   precio_venta_final_cent?: number | null;
+  precio_sugerido_ajustado_cent?: number | null;
+  precio_final_propuesto_cent?: number | null;
   precio_estado?: string;
   precio_aprobado_en?: string | null;
   campos_inciertos: string[];
@@ -126,6 +128,9 @@ export default function CompraDetalle() {
   const [cab, setCab] = useState<Record<string, any>>({});
   const [lineas, setLineas] = useState<Linea[]>([]);
   const [precios, setPrecios] = useState<Record<number, number | null>>({});
+  // Sugerido ajustado a mano (null = usar el calculado).
+  const [sugeridos, setSugeridos] = useState<Record<number, number | null>>({});
+  const [preciosSucios, setPreciosSucios] = useState(false);
   const [sucio, setSucio] = useState(false);
   const [bloqueos, setBloqueos] = useState<Aviso[] | null>(null);
   const [aceptarDiferencia, setAceptarDiferencia] = useState(false);
@@ -142,31 +147,35 @@ export default function CompraDetalle() {
 
   // Aviso al salir con cambios sin guardar: el borrador solo se guarda con «Guardar».
   useEffect(() => {
-    if (!sucio) return;
+    if (!sucio && !preciosSucios) return;
     const h = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
-  }, [sucio]);
+  }, [sucio, preciosSucios]);
 
   useEffect(() => {
     if (!d) return;
     setCab({ ...d.compra });
     setLineas(d.lineas.map((l) => ({ ...l })));
     // Los precios finales escritos y aún sin aprobar se conservan al recalcular.
+    // Precio final: el propuesto guardado (sin aprobar) o el aprobado. Lo escrito y aún sin guardar se conserva.
+    const finalServidor = (l: Linea) => l.precio_final_propuesto_cent ?? l.precio_venta_final_cent ?? null;
     setPrecios((antes) => {
       const servidorAntes = preciosServidor.current;
       const nuevo: Record<number, number | null> = {};
       for (const l of d.lineas) {
         const idl = l.id_linea_compra!;
         const escrito = idl in antes && antes[idl] !== (servidorAntes[idl] ?? null);
-        nuevo[idl] = escrito ? antes[idl] : (l.precio_venta_final_cent ?? null);
+        nuevo[idl] = escrito ? antes[idl] : finalServidor(l);
       }
-      preciosServidor.current = Object.fromEntries(d.lineas.map((l) => [l.id_linea_compra!, l.precio_venta_final_cent ?? null]));
+      preciosServidor.current = Object.fromEntries(d.lineas.map((l) => [l.id_linea_compra!, finalServidor(l)]));
       return nuevo;
     });
+    setSugeridos(Object.fromEntries(d.lineas.map((l) => [l.id_linea_compra!, l.precio_sugerido_ajustado_cent ?? null])));
+    setPreciosSucios(false);
     setSucio(false);
   }, [d]);
 
@@ -203,6 +212,19 @@ export default function CompraDetalle() {
     setLineas((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v, campos_inciertos: l.campos_inciertos.filter((x) => x !== campoIncierto(k)) } : l)));
     setSucio(true);
   };
+
+  /** Ajustes de precio escritos que difieren de lo guardado (solo líneas que siguen existiendo en `base`). */
+  function ajustesPendientes(base: Linea[]) {
+    const lista: { id_linea_compra: number; precio_sugerido_ajustado_cent?: number | null; precio_final_propuesto_cent?: number | null }[] = [];
+    for (const l of base) {
+      const idl = l.id_linea_compra!;
+      const a: (typeof lista)[number] = { id_linea_compra: idl };
+      if (editable && idl in sugeridos && (sugeridos[idl] ?? null) !== (l.precio_sugerido_ajustado_cent ?? null)) a.precio_sugerido_ajustado_cent = sugeridos[idl] ?? null;
+      if (idl in precios && (precios[idl] ?? null) !== (l.precio_final_propuesto_cent ?? l.precio_venta_final_cent ?? null)) a.precio_final_propuesto_cent = precios[idl] ?? null;
+      if (Object.keys(a).length > 1) lista.push(a);
+    }
+    return lista;
+  }
 
   async function guardar() {
     const malos = lineas.flatMap((l, i) => (['costo_unitario_origen', 'importe_linea_origen', 'descuento_pct'] as const).filter((k) => !valido(l[k])).map((k) => `línea ${i + 1}: ${k}`));
@@ -244,6 +266,9 @@ export default function CompraDetalle() {
           })),
         });
       }
+      // Ajustes de precio (sugerido y precio final sin aprobar): se guardan después, sin tocar costos.
+      const ajustes = ajustesPendientes((r ?? d!).lineas);
+      if (ajustes.length) r = await api<Detalle>('POST', `/api/compras/${id}/ajustes-precio`, { ajustes });
       if (r) setDatos(r);
       setBloqueos(null);
     }, 'Cambios guardados y costos recalculados.').catch(() => {});
@@ -268,8 +293,11 @@ export default function CompraDetalle() {
   }
 
   async function guardarPrecios() {
+    // Primero guarda los sugeridos ajustados escritos, para no perderlos.
+    const sug = ajustesPendientes(d!.lineas).filter((a) => a.precio_sugerido_ajustado_cent !== undefined).map((a) => ({ id_linea_compra: a.id_linea_compra, precio_sugerido_ajustado_cent: a.precio_sugerido_ajustado_cent }));
+    if (sug.length) await api('POST', `/api/compras/${id}/ajustes-precio`, { ajustes: sug }).catch(() => undefined);
     const lista = d!.lineas
-      .filter((l) => (precios[l.id_linea_compra!] ?? null) !== (l.precio_venta_final_cent ?? null))
+      .filter((l) => (precios[l.id_linea_compra!] ?? null) !== (l.precio_venta_final_cent ?? null) || (l.precio_final_propuesto_cent != null && precios[l.id_linea_compra!] != null))
       .map((l) => ({ id_linea_compra: l.id_linea_compra!, precio_venta_final_cent: precios[l.id_linea_compra!] ?? null }));
     if (!lista.length) {
       avisar('No hay precios nuevos que aprobar.');
@@ -287,6 +315,28 @@ export default function CompraDetalle() {
     l.precio_venta_final_cent != null;
   const paraCodigo = c.estado_compra === 'anulada' ? [] : lineas.map((l, i) => (faltaCodigo(l) ? i : -1)).filter((i) => i >= 0);
 
+  /** Final del desglose: mismos valores que la tabla (sugerido ajustado y precio final escritos). */
+  const finDesglose = (l: Linea) => {
+    const idl = l.id_linea_compra!;
+    const ajustado = sugeridos[idl] ?? null;
+    const p = precios[idl] ?? null;
+    const aprobado = l.precio_estado === 'aprobado' && p === l.precio_venta_final_cent;
+    return (
+      <>
+        <dt className={ajustado != null ? '' : 'total'}>Sugerido{ajustado != null ? ' calculado' : ''}</dt>
+        <dd className={ajustado != null ? '' : 'total'}>{rd(l.desglose_precio!.sugerido_cent)}</dd>
+        {ajustado != null && (
+          <>
+            <dt className="total">Sugerido ajustado por usted</dt>
+            <dd className="total">{rd(ajustado)}</dd>
+          </>
+        )}
+        <dt>Precio final</dt>
+        <dd>{p != null ? <>{rd(p)}<br /><small className="tenue">{aprobado ? '✓ aprobado' : 'sin aprobar'}</small></> : 'pendiente'}</dd>
+      </>
+    );
+  };
+
   const avisosLinea = (i: number) => d.calculo.avisos.filter((a) => a.linea === i);
   const avisosGenerales = d.calculo.avisos.filter((a) => a.linea === undefined);
   const inc = (l: Linea, campo: string) => (l.campos_inciertos.includes(campo) ? 'incierto' : '');
@@ -295,8 +345,13 @@ export default function CompraDetalle() {
     <>
       <Cabecera ojo={`Compra #${c.id_compra} · ${c.origen === 'excel' ? 'importada del Excel' : c.origen === 'factura' ? 'factura cargada' : 'manual'}`} titulo={c.proveedor || 'Proveedor sin indicar'}>
         <Chip mapa={ESTADO_COMPRA} valor={c.estado_compra} />
+        {c.origen !== 'excel' && (
+          <span className={`chip ${f3 ? '' : 'ambar'}`} title="Cada compra conserva la fórmula con la que se registró">
+            {f3 ? 'Fórmula vigente' : c.formula_precio === 2 ? 'Fórmula anterior (2)' : 'Fórmula anterior (1)'}
+          </span>
+        )}
         {(editable || c.estado_compra === 'confirmada') && (
-          <button className="primario" disabled={ocupado || !sucio} onClick={guardar}>
+          <button className="primario" disabled={ocupado || (!sucio && !preciosSucios)} onClick={guardar}>
             Guardar cambios
           </button>
         )}
@@ -513,19 +568,22 @@ export default function CompraDetalle() {
             </div>
             {editable && (
               <div className="acciones" style={{ marginTop: 12 }}>
-                <button className="primario" disabled={ocupado || !sucio} onClick={guardar}>
+                <button className="primario" disabled={ocupado || (!sucio && !preciosSucios)} onClick={guardar}>
                   Guardar y recalcular
                 </button>
               </div>
             )}
+            {sucio && d.lineas.some((l) => l.desglose_precio) && (
+              <div className="aviso alerta">La tabla o los valores de esta factura tienen cambios sin guardar. Toque «Guardar y recalcular» para que el desglose muestre lo mismo que la tabla.</div>
+            )}
             {d.lineas.some((l) => l.desglose_precio) && (
-              <ul className="desglose-precios">
+              <ul className="desglose-precios" style={sucio ? { opacity: 0.5 } : undefined}>
                 {d.lineas.map((l, i) =>
-                  l.desglose_precio ? (
+                  l.desglose_precio && lineas.some((x) => x.id_linea_compra === l.id_linea_compra) ? (
                     <li key={l.id_linea_compra ?? i}>
                       <div className="desglose-titulo">
                         <strong>
-                          {i + 1}. {l.descripcion_original || 'Sin descripción'}
+                          {lineas.findIndex((x) => x.id_linea_compra === l.id_linea_compra) + 1}. {l.descripcion_original || 'Sin descripción'}
                         </strong>
                         <span className="tenue">{l.codigo_producto || 'código pendiente'}</span>
                       </div>
@@ -551,10 +609,7 @@ export default function CompraDetalle() {
                         <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
                         <dt>+ Impuesto para precio {l.desglose_precio.impuesto_pct} %</dt>
                         <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
-                        <dt className="total">Sugerido</dt>
-                        <dd className="total">{rd(l.desglose_precio.sugerido_cent)}</dd>
-                        <dt>Precio final</dt>
-                        <dd>{l.precio_venta_final_cent != null ? `${rd(l.precio_venta_final_cent)}${l.precio_estado === 'aprobado' ? ' ✓ aprobado' : ''}` : 'sin aprobar'}</dd>
+                        {finDesglose(l)}
                       </dl>
                       ) : l.desglose_precio.formula === 2 ? (
                       <dl>
@@ -570,10 +625,7 @@ export default function CompraDetalle() {
                         <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
                         <dt>+ Tarjeta {l.desglose_precio.tarjeta_pct} %</dt>
                         <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
-                        <dt className="total">Sugerido</dt>
-                        <dd className="total">{rd(l.desglose_precio.sugerido_cent)}</dd>
-                        <dt>Precio final</dt>
-                        <dd>{l.precio_venta_final_cent != null ? `${rd(l.precio_venta_final_cent)}${l.precio_estado === 'aprobado' ? ' ✓ aprobado' : ''}` : 'sin aprobar'}</dd>
+                        {finDesglose(l)}
                       </dl>
                       ) : (
                       <dl>
@@ -581,9 +633,9 @@ export default function CompraDetalle() {
                         <dd>
                           {rd(l.desglose_precio.neto_cent)} + {rd(l.desglose_precio.envio_unitario_cent)}
                         </dd>
-                        <dt>Costo unitario</dt>
-                        <dd>{rd(l.desglose_precio.neto_cent + l.desglose_precio.envio_unitario_cent)}</dd>
-                        <dt>Base (× 2)</dt>
+                        <dt>Costo registrado{c.empaque_separado ? '' : ' (incluye empaque)'}</dt>
+                        <dd>{rd(l.costo_unitario_total_cent)}</dd>
+                        <dt>Base ((neto + envío) × 2)</dt>
                         <dd>{rd(l.desglose_precio.base_cent)}</dd>
                         <dt>Tarjeta {l.desglose_precio.tarjeta_pct} %</dt>
                         <dd>{rd(l.desglose_precio.tarjeta_cent)}</dd>
@@ -591,10 +643,7 @@ export default function CompraDetalle() {
                         <dd>{rd(l.desglose_precio.impuesto_cent)}</dd>
                         <dt>+ Empaque (aparte)</dt>
                         <dd>{rd(l.desglose_precio.empaque_cent)}</dd>
-                        <dt className="total">Sugerido</dt>
-                        <dd className="total">{rd(l.desglose_precio.sugerido_cent)}</dd>
-                        <dt>Precio final</dt>
-                        <dd>{l.precio_venta_final_cent != null ? `${rd(l.precio_venta_final_cent)}${l.precio_estado === 'aprobado' ? ' ✓ aprobado' : ''}` : 'sin aprobar'}</dd>
+                        {finDesglose(l)}
                       </dl>
                       )}
                     </li>
@@ -632,9 +681,9 @@ export default function CompraDetalle() {
                     {cab.metodo_prorrateo === 'manual' && <th className="num">Envío línea RD$</th>}
                     <th className="num">Neto unit.</th>
                     <th className="num">Envío unit.</th>
-                    <th className="num" title={f3 ? 'Costo neto + impuesto de compra no incluido. Sin envío ni empaque' : c.formula_precio === 2 ? 'Solo costo neto: sin envío ni empaque' : 'Costo neto + envío. No incluye empaque'}>{f3 ? 'Costo unit.' : c.formula_precio === 2 ? 'Costo unit. (neto)' : 'Costo unit. (sin empaque)'}</th>
-                    <th className="num">Sugerido</th>
-                    <th className="num">Precio final aprobado</th>
+                    <th className="num" title={f3 ? 'Costo neto + impuesto de compra no incluido. Sin envío ni empaque' : c.formula_precio === 2 ? 'Solo costo neto: sin envío ni empaque' : c.empaque_separado ? 'Costo neto + envío. No incluye empaque' : 'Fórmula anterior: costo neto + envío + empaque'}>{f3 ? 'Costo unit.' : c.formula_precio === 2 ? 'Costo unit. (neto)' : c.empaque_separado ? 'Costo unit. (sin empaque)' : 'Costo unit. (incluye empaque)'}</th>
+                    <th className="num" title="Puede escribir su propio sugerido: se guarda y no se pierde al recalcular">Sugerido</th>
+                    <th className="num">Precio final</th>
                     {editable && <th></th>}
                   </tr>
                 </thead>
@@ -725,19 +774,57 @@ export default function CompraDetalle() {
                           <strong>{rd(l.costo_unitario_total_cent)}</strong>
                         </td>
                         <td className="num calc">
-                          {l.precio_sugerido_cent != null ? (
-                            <button className="enlace" title="Copiar el sugerido como precio final (debe aprobarlo con el botón)" disabled={!l.id_linea_compra || c.estado_compra === 'anulada'} onClick={() => setPrecios((x) => ({ ...x, [l.id_linea_compra!]: l.precio_sugerido_cent! }))}>
-                              {rd(l.precio_sugerido_cent)}
-                            </button>
-                          ) : (
-                            '—'
-                          )}
+                          {(() => {
+                            const idl = l.id_linea_compra;
+                            const ajustado = idl ? (sugeridos[idl] ?? null) : null;
+                            const efectivo = ajustado ?? l.precio_sugerido_cent ?? null;
+                            if (!idl) return l.precio_sugerido_cent != null ? rd(l.precio_sugerido_cent) : '—';
+                            return (
+                              <div className="sugerido-celda">
+                                {editable ? (
+                                  <CampoPesos
+                                    valor={efectivo}
+                                    placeholder="—"
+                                    className={`num${ajustado != null ? ' ajustado' : ''}`}
+                                    onCambio={(v) => {
+                                      setSugeridos((x) => ({ ...x, [idl]: v === l.precio_sugerido_cent ? null : v }));
+                                      setPreciosSucios(true);
+                                    }}
+                                  />
+                                ) : (
+                                  <span>{rd(efectivo)}</span>
+                                )}
+                                {ajustado != null && (
+                                  <small className="tenue">
+                                    Ajustado. Calculado: {rd(l.precio_sugerido_cent)}{' '}
+                                    {editable && (
+                                      <button className="enlace" onClick={() => { setSugeridos((x) => ({ ...x, [idl]: null })); setPreciosSucios(true); }}>
+                                        usar calculado
+                                      </button>
+                                    )}
+                                  </small>
+                                )}
+                                {efectivo != null && c.estado_compra !== 'anulada' && (
+                                  <button className="enlace" title="Copiar el sugerido como precio final (debe aprobarlo con el botón)" onClick={() => { setPrecios((x) => ({ ...x, [idl]: efectivo })); setPreciosSucios(true); }}>
+                                    copiar a precio final
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td>
                           {l.id_linea_compra ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                              <CampoPesos valor={p ?? null} placeholder="Pendiente" disabled={c.estado_compra === 'anulada'} onCambio={(v) => setPrecios((x) => ({ ...x, [l.id_linea_compra!]: v }))} className="num" />
-                              {l.precio_estado === 'aprobado' && p === l.precio_venta_final_cent && <span title={`Aprobado ${fechaHora(l.precio_aprobado_en)}`}>✓</span>}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                <CampoPesos valor={p ?? null} placeholder="Pendiente" disabled={c.estado_compra === 'anulada'} onCambio={(v) => { setPrecios((x) => ({ ...x, [l.id_linea_compra!]: v })); setPreciosSucios(true); }} className="num" />
+                                {l.precio_estado === 'aprobado' && p === l.precio_venta_final_cent && <span title={`Aprobado ${fechaHora(l.precio_aprobado_en)}`}>✓</span>}
+                              </div>
+                              {p != null && !(l.precio_estado === 'aprobado' && p === l.precio_venta_final_cent) && (
+                                <small className="tenue">
+                                  Sin aprobar{l.precio_estado === 'aprobado' ? ` (aprobado: ${rd(l.precio_venta_final_cent)})` : ''}
+                                </small>
+                              )}
                             </div>
                           ) : (
                             <span className="tenue">Guarde primero</span>
@@ -794,7 +881,7 @@ export default function CompraDetalle() {
                 </button>
               )}
               {(editable || c.estado_compra === 'confirmada') && (
-                <button className="primario" disabled={ocupado || !sucio} onClick={guardar}>
+                <button className="primario" disabled={ocupado || (!sucio && !preciosSucios)} onClick={guardar}>
                   Guardar y recalcular
                 </button>
               )}

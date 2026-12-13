@@ -70,6 +70,8 @@ export interface Linea {
   ajuste_redondeo_cent: number | null;
   precio_sugerido_cent: number | null;
   precio_venta_final_cent: number | null;
+  precio_sugerido_ajustado_cent?: number | null;
+  precio_final_propuesto_cent?: number | null;
   precio_estado: 'pendiente' | 'aprobado';
   precio_aprobado_en: string | null;
   campos_inciertos: string | null;
@@ -466,6 +468,8 @@ export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: n
       if (p.precio_venta_final_cent !== null && (!Number.isInteger(p.precio_venta_final_cent) || p.precio_venta_final_cent <= 0)) {
         throw new ErrorUsuario('El precio final debe ser un importe positivo.');
       }
+      // Al aprobar, el precio propuesto (guardado sin aprobar) deja de estar pendiente.
+      if (l.precio_final_propuesto_cent != null) db.prepare('UPDATE lineas_compra SET precio_final_propuesto_cent = NULL WHERE id_linea_compra = ?').run(p.id_linea_compra);
       if (l.precio_venta_final_cent === p.precio_venta_final_cent && l.precio_estado === (p.precio_venta_final_cent === null ? 'pendiente' : 'aprobado')) continue;
       db.prepare('UPDATE lineas_compra SET precio_venta_final_cent = ?, precio_estado = ?, precio_aprobado_en = ? WHERE id_linea_compra = ?').run(
         p.precio_venta_final_cent,
@@ -473,7 +477,7 @@ export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: n
         p.precio_venta_final_cent === null ? null : ahora(),
         p.id_linea_compra,
       );
-      cambios.push({ codigo: l.codigo_producto, antes: l.precio_venta_final_cent, despues: p.precio_venta_final_cent, costo: l.costo_unitario_total_cent, empaque: l.empaque_unitario_cent, envio: l.envio_unitario_cent, sugerido: l.precio_sugerido_cent });
+      cambios.push({ codigo: l.codigo_producto, antes: l.precio_venta_final_cent, despues: p.precio_venta_final_cent, costo: l.costo_unitario_total_cent, empaque: l.empaque_unitario_cent, envio: l.envio_unitario_cent, sugerido: l.precio_sugerido_ajustado_cent ?? l.precio_sugerido_cent });
     }
     // El Excel es la fuente oficial del precio: cada precio aprobado aquí queda pendiente de pasar al Excel.
     for (const ch of cambios.filter((x) => x.despues !== null)) {
@@ -489,6 +493,50 @@ export function aprobarPrecios(db: DB, id: number, precios: { id_linea_compra: n
     }
   })();
   auditar(db, usuarioId, 'compra.aprobar_precios', 'compra', id, cambios);
+  return cambios;
+}
+
+/**
+ * Guarda los ajustes de precio escritos por la propietaria, sin aprobarlos:
+ * - sugerido ajustado (solo antes de confirmar): recalcular nunca lo sobrescribe; el calculado se conserva aparte;
+ * - precio final propuesto: queda guardado sin aprobar; el aprobado no cambia hasta «Aprobar precios finales».
+ * No toca costos, cantidades, inventario ni códigos, y no exige código Lunett.
+ */
+export function guardarAjustesPrecio(
+  db: DB,
+  id: number,
+  ajustes: { id_linea_compra: number; precio_sugerido_ajustado_cent?: number | null; precio_final_propuesto_cent?: number | null }[],
+  usuarioId: number | null,
+) {
+  const c = obtenerCompra(db, id);
+  if (c.estado_compra === 'anulada' || c.estado_compra === 'referencia_historica') throw new ErrorUsuario('Esta compra no admite ajustes de precio.', 409);
+  const cambios: unknown[] = [];
+  db.transaction(() => {
+    for (const a of ajustes) {
+      const l = db.prepare('SELECT * FROM lineas_compra WHERE id_linea_compra = ? AND id_compra = ?').get(a.id_linea_compra, id) as Linea | undefined;
+      if (!l) throw new ErrorUsuario(`La línea ${a.id_linea_compra} no pertenece a esta compra.`, 404);
+      for (const v of [a.precio_sugerido_ajustado_cent, a.precio_final_propuesto_cent])
+        if (v != null && (!Number.isInteger(v) || v <= 0)) throw new ErrorUsuario('Los precios deben ser importes positivos.');
+      if (a.precio_sugerido_ajustado_cent !== undefined) {
+        if (!EDITABLE.has(c.estado_compra)) throw new ErrorUsuario('El precio sugerido solo se puede ajustar antes de confirmar la compra.', 409);
+        // Escribir el mismo valor que el calculado no es un ajuste.
+        const nuevo = a.precio_sugerido_ajustado_cent === l.precio_sugerido_cent ? null : a.precio_sugerido_ajustado_cent;
+        if (nuevo !== (l.precio_sugerido_ajustado_cent ?? null)) {
+          db.prepare('UPDATE lineas_compra SET precio_sugerido_ajustado_cent = ? WHERE id_linea_compra = ?').run(nuevo, l.id_linea_compra);
+          cambios.push({ linea: l.id_linea_compra, sugerido_ajustado: { antes: l.precio_sugerido_ajustado_cent ?? null, despues: nuevo } });
+        }
+      }
+      if (a.precio_final_propuesto_cent !== undefined) {
+        // Igual al aprobado: no queda nada pendiente.
+        const nuevo = l.precio_estado === 'aprobado' && a.precio_final_propuesto_cent === l.precio_venta_final_cent ? null : a.precio_final_propuesto_cent;
+        if (nuevo !== (l.precio_final_propuesto_cent ?? null)) {
+          db.prepare('UPDATE lineas_compra SET precio_final_propuesto_cent = ? WHERE id_linea_compra = ?').run(nuevo, l.id_linea_compra);
+          cambios.push({ linea: l.id_linea_compra, final_propuesto: { antes: l.precio_final_propuesto_cent ?? null, despues: nuevo } });
+        }
+      }
+    }
+  })();
+  if (cambios.length) auditar(db, usuarioId, 'compra.ajustes_precio', 'compra', id, cambios);
   return cambios;
 }
 

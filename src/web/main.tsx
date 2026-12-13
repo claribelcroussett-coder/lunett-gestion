@@ -22,6 +22,7 @@ interface Usuario {
   id: number;
   email: string;
   nombre: string;
+  version?: string;
 }
 
 const MENU: [string, string][] = [
@@ -110,6 +111,7 @@ function Marco({ usuario, alSalir }: { usuario: Usuario; alSalir: () => void }) 
           </nav>
           <div className="lateral-pie">
             <div style={{ marginBottom: 8 }}>{usuario.nombre || usuario.email}</div>
+            <div className="tenue" style={{ marginBottom: 8, fontSize: '0.75rem' }}>Versión: {usuario.version ?? 'desconocida'}</div>
             <button className="mini" onClick={alSalir}>
               Cerrar sesión
             </button>

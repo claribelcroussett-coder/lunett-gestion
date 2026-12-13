@@ -86,6 +86,14 @@ Total pagado al proveedor: 300 + 200 + 90 + 40 = **RD$630.00**. El empaque y los
 
 Con el impuesto de compra **incluido**, el costo de A sería 100.00, la base 200.00 y el sugerido 200 + 10 + 20 + 10 + 36 = **RD$276.00**.
 
+### Ajustes de precio de la propietaria (desde el 13/12/2026)
+
+- **Sugerido ajustado:** antes de confirmar puede escribir su propio sugerido en la tabla. Se guarda en `precio_sugerido_ajustado_cent`, recalcular nunca lo sobrescribe y el calculado sigue visible aparte («Ajustado. Calculado: …», botón «usar calculado»).
+- **Precio final propuesto:** el precio final escrito se guarda con «Guardar» **sin aprobarlo** (`precio_final_propuesto_cent`). El aprobado (`precio_venta_final_cent`) solo cambia con «Aprobar precios finales», que además borra el propuesto.
+- Ninguno de los dos exige código Lunett ni cambia costos, cantidades o inventario.
+- **Reparto del envío por cantidad:** se reparte entre las líneas con cantidad válida, aunque otra línea tenga el costo o la cantidad incompletos. Antes, una sola línea incompleta dejaba el envío en RD$0.00 en todas. Las líneas quitadas del borrador no cuentan.
+- **Fórmula 3:** el sugerido es la suma exacta de las partes del desglose ya redondeadas al centavo. Así la tabla y el desglose muestran lo mismo.
+
 ## 2.3 Asignación de códigos Lunett
 
 - La propietaria **reutiliza** un código cuando coinciden **proveedor, categoría, costo y precio de venta**, aunque el diseño sea distinto.

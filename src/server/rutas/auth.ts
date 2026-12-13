@@ -10,6 +10,8 @@ const DURACION_MS = 7 * 24 * 3600 * 1000;
 const intentos = new Map<string, { n: number; desde: number }>();
 
 /** Rutas sin sesión. Todo lo demás bajo /api exige sesión válida. */
+// Versión publicada: Railway informa el commit desplegado en RAILWAY_GIT_COMMIT_SHA. Solo se muestra con sesión iniciada.
+const version = (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.LUNETT_VERSION || '').slice(0, 7) || 'desconocida';
 const PUBLICAS = new Set(['POST /api/sesion', 'GET /api/salud']);
 
 export function registrarAuth(app: FastifyInstance, ctx: Contexto) {
@@ -65,10 +67,10 @@ export function registrarAuth(app: FastifyInstance, ctx: Contexto) {
     ctx.db.prepare('DELETE FROM sesiones WHERE expira_en < ?').run(new Date().toISOString());
     auditar(ctx.db, u!.id, 'sesion.inicio');
     ponerCookie(rep, ctx, token);
-    return { id: u!.id, email: u!.email, nombre: u!.nombre };
+    return { id: u!.id, email: u!.email, nombre: u!.nombre, version };
   });
 
-  app.get('/api/sesion', async (req) => req.usuario);
+  app.get('/api/sesion', async (req) => (req.usuario ? { ...req.usuario, version } : req.usuario));
 
   app.delete('/api/sesion', async (req, rep) => {
     const token = req.cookies[COOKIE];

@@ -67,6 +67,16 @@ Estado del código en el commit `d0c9e43` (11/12/2026, 23:26 UTC).
 
 ## Borrador de Medcrystal
 
+**Capturas del 13/12/2026** (enviadas por la propietaria; no se pudo ver el número de compra ni el commit activo):
+- El campo «% impuesto para precio sugerido» indica que producción tenía **al menos el commit `d0c9e43`**.
+- La tabla decía «Costo unit. (sin empaque)» y el desglose «Neto + envío»: el borrador **conservaba la fórmula anterior (1)**. Con ella el empaque entraba en el costo (RD$600 + RD$130 = RD$730), aunque el título dijera lo contrario. Ahora el título dice «(incluye empaque)» en esos casos.
+- El envío salía en RD$0.00 con RD$390 escritos. La causa probable: una línea incompleta (sin cantidad o sin costo) anulaba el reparto en todas. Ya está corregido. Otra posibilidad es que el envío no se hubiera guardado.
+- El desglose mostraba un joyero que la tabla no tenía: el desglose venía de lo guardado y la tabla de lo editado. Ahora, con cambios sin guardar, aparece un aviso y solo se muestran las líneas de la tabla.
+- Para pasarlo a la fórmula vigente: botón «Usar la fórmula vigente en este borrador» (solo ese borrador).
+
+### Notas anteriores
+
+
 Lo que se sabe:
 - La propietaria tiene en producción un **borrador de compra de Medcrystal** que creó en la aplicación. En él escribió, entre otras cosas, una fecha que dio lugar a la corrección del campo de fecha (`0dc109a`).
 - **No se conoce su número de compra en producción.** En respuestas anteriores se lo llamó «#96», pero ese número venía de una **copia local de prueba**. En esa copia, el borrador #96 tenía líneas inventadas («Aretes corazón dorado», «Cadena con dije»), no las de su factura.
