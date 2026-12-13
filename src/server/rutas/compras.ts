@@ -10,6 +10,7 @@ import {
 } from '../servicios/compras.js';
 import { recibirFactura, extraerEnCompra } from '../servicios/facturas.js';
 import { extraccionConfigurada } from '../servicios/extraccion.js';
+import { datosPdfCompra, pdfCompra } from '../servicios/pdfCompra.js';
 import { buscarCodigos, secuenciaProveedor, categoriasConocidas } from '../servicios/codigos.js';
 
 export async function leerArchivo(req: FastifyRequest): Promise<{ buf: Buffer; nombre: string; campos: Record<string, string> }> {
@@ -180,6 +181,20 @@ export function registrarRutasCompras(app: FastifyInstance, ctx: Contexto) {
     const { lineas } = z.object({ lineas: z.array(EsquemaLinea).max(500) }).parse(req.body);
     guardarLineas(ctx.db, id, lineas, usuarioId(req));
     return detalleCompra(ctx, id, true);
+  });
+
+  /**
+   * PDF interno de la compra para probar la lectura en Invoice Manager («Purchase Auto-Entry»).
+   * Solo lee: no guarda cálculos, no cambia estados, no registra operaciones ni llama servicios externos.
+   */
+  app.get('/api/compras/:id/pdf-interno', async (req, rep) => {
+    const id = Number((req.params as { id: string }).id);
+    const buf = await pdfCompra(datosPdfCompra(ctx.db, id));
+    rep
+      .header('Content-Type', 'application/pdf')
+      .header('Content-Disposition', `attachment; filename="Lunett - documento interno de compra ${id}.pdf"`)
+      .header('Cache-Control', 'no-store');
+    return rep.send(buf);
   });
 
   app.post('/api/compras/:id/extraer', async (req) => {

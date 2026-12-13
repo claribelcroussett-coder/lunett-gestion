@@ -952,6 +952,22 @@ export default function CompraDetalle() {
               </p>
             </div>
           )}
+          {['borrador', 'en_revision', 'confirmada'].includes(c.estado_compra) && (
+            <div className="tarjeta">
+              <h3 style={{ marginTop: 0 }}>PDF interno para Invoice Manager (prueba)</h3>
+              <p className="tenue" style={{ marginTop: 0 }}>
+                Documento interno de Lunett, no la factura del proveedor. Incluye código Lunett, descripción, cantidad, costo unitario de compra y precio de venta final aprobado,
+                con los totales de compra aparte. Sirve para probar la lectura en «Purchase Auto-Entry»: <strong>la compatibilidad no está verificada</strong>.
+                Descargarlo no cambia nada.
+              </p>
+              {sucio && <p className="aviso">Tiene cambios sin guardar: el PDF usa lo último que guardó.</p>}
+              <div className="acciones">
+                <a className="boton" href={`/api/compras/${id}/pdf-interno`} download>
+                  Descargar PDF interno
+                </a>
+              </div>
+            </div>
+          )}
           {c.origen === 'excel' && (
             <p className="tenue">
               <small>

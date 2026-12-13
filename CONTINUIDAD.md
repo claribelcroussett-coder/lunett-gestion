@@ -4,7 +4,7 @@ Punto de entrada para cualquier desarrollador o IA que continúe el proyecto sin
 
 - **Código documentado:** commit `d0c9e43` (rama `main`, 11/12/2026, 23:26 UTC). Los commits posteriores solo cambian documentación.
 - **Documentación:** actualizada el 12/12/2026.
-- **Estado de las pruebas:** 97 de 97 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
+- **Estado de las pruebas:** 101 de 101 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
 
 ## Qué leer primero
 
@@ -54,7 +54,8 @@ Está publicada en Railway desde la rama `main`, con los datos en un volumen mon
 | Exportar inventario a Excel | Sí | auto, celular | Sí |
 | Importar existencias y ventas de Invoice Manager | Sí | auto, con archivos de prueba | Sí. No probada con un archivo real de IM |
 | Archivo de carga de **productos** para Invoice Manager | Sí | auto, con una plantilla de prueba | Sí. Falta la plantilla oficial real |
-| **Exportar una compra confirmada para Invoice Manager** | **No** | — | — (ver la sección siguiente) |
+| PDF interno de compra para probar «Purchase Auto-Entry» de Invoice Manager | Sí | auto; PDF de muestra ficticio revisado | Sí. **Compatibilidad con IM no verificada** (ver la sección siguiente) |
+| Importar compras en IM por archivo (plantilla) | **No** | — | — |
 | WhatAlo | Sí, con API **simulada** | auto | Sí, pero **inactiva** sin `WHATALO_API_KEY` (ver más abajo) |
 | OneDrive y Google Drive (solo lectura) | Sí | auto, OAuth simulado | Sí, inactivas sin registrar las aplicaciones |
 | Gastos operacionales | **No** | — | — |
@@ -63,31 +64,35 @@ Está publicada en Railway desde la rama `main`, con los datos en un volumen mon
 
 El detalle completo está en [`docs/06-estado-y-pendientes.md`](docs/06-estado-y-pendientes.md).
 
-## Exportar una compra confirmada a Simple Invoice Manager (Tacktile)
+## Exportar una compra a Simple Invoice Manager (Tacktile)
 
-**Respuesta corta: no existe. No está implementado y no está verificado.**
+**Estado:** existe un **PDF interno de compra** para **probar** la lectura en «Purchase Auto-Entry» de Invoice Manager. **La compatibilidad no está verificada**: nadie ha probado todavía el archivo en la app real. No hay ningún archivo de importación por plantilla.
 
-No hay que confundirlo con otras salidas que sí existen:
+**El PDF interno** (`GET /api/compras/:id/pdf-interno`, botón «Descargar PDF interno» en el detalle de la compra; código en `src/server/servicios/pdfCompra.ts`):
+- Se identifica como **documento interno de Lunett Studio, no factura original del proveedor** (título, nota y pie de cada página). Indica el proveedor, el n.º de factura del proveedor, la fecha en día/mes/año, el n.º de compra interna y su estado, y el PUR si existe.
+- Tabla con **código Lunett, descripción (y referencia del proveedor), cantidad (en la unidad de la factura), costo unitario de compra, importe de compra** y, en una columna separada por una línea gruesa, **precio de venta final aprobado (no suma)**. Lo que falta se escribe «Pendiente»; nada se inventa.
+- **Costo unitario de compra** = costo neto por unidad en pesos, ya con los descuentos (`costo_unitario_neto_cent`). No incluye el envío, el empaque ni el impuesto de compra cobrado aparte.
+- **Totales de la compra** (sin precios de venta): suma de líneas, envío, impuesto cobrado aparte, otros cargos y ajuste de centavos (solo si no son cero), **total de la compra** y, aparte, el total pagado según la factura.
+- Se genera para compras en **borrador, en revisión o confirmadas**. El borrador lleva el aviso «BORRADOR» y usa el cálculo del momento, igual que la pantalla. Una compra confirmada usa los valores guardados.
+- **No** se genera para compras históricas del Excel (ya están en IM, para no registrarlas dos veces) ni para las anuladas.
+- **Solo lee:** no guarda cálculos, no cambia estados, no crea operaciones ni documentos y no llama servicios externos. Hay pruebas que lo comprueban (`tests/pdf-compra.test.ts`).
+- Usa la librería `pdfkit` (texto real, no imagen), con tamaño Carta y el encabezado de la tabla repetido en cada página.
+
+**No confundir con:**
 
 | Salida | Qué es | Estado |
 |---|---|---|
 | Exportar inventario a Excel | Existencias del libro de Lunett Gestión (hojas «Inventario» y «Conteo físico») | Implementada. **No** sirve para registrar compras en IM |
-| Archivo de carga de productos para IM | Rellena la plantilla oficial de productos que la propietaria descargue de IM: código, nombre, descripción, precio de venta aprobado, costo, categoría, unidad. Las columnas se asignan a mano | Implementada, pero **solo probada con una plantilla de prueba**: nunca se recibió la plantilla real |
+| Archivo de carga de productos para IM | Rellena la plantilla oficial de productos de IM | Implementada; **solo probada con una plantilla de prueba** |
 | Lista de precios aprobados para el Excel | Para anotar precios en «Inventario LUNETT.xlsx» | Implementada |
-| **Compra confirmada → Invoice Manager** | **No existe ningún archivo ni formato** | **No implementada** |
 
-**Qué pasa hoy al confirmar una compra:**
-- La aplicación crea un **paso manual** en Conexiones: «Registrar compra en Invoice Manager», con estado *pendiente manual*.
-- En pantalla solo muestra el proveedor, el número de factura, la fecha y la **cantidad** de líneas. No da un archivo descargable.
-- La propietaria registra la compra a mano en IM. Después toca «Hecho» y escribe el número PUR que generó IM, que queda guardado en la compra.
-- Código: `src/server/servicios/compras.ts`, función `confirmarCompra`, operación `invoice_manager:registrar_compra:{id}`.
+**Paso manual que sigue existiendo:** al confirmar una compra se crea en Conexiones «Registrar compra en Invoice Manager» (*pendiente manual*). Al terminar, la propietaria toca «Hecho» y escribe el PUR, que queda en la compra. El PDF no marca ese paso como hecho.
 
-**Qué falta para implementarlo:**
-1. Confirmar si Simple Invoice Manager **permite importar compras** desde un archivo. Lo que se sabe es que no tiene API pública; su documentación oficial no se pudo consultar desde el entorno de desarrollo. **No hay que suponer que la importación existe.**
-2. Si existe, conseguir **su plantilla o archivo de ejemplo oficial** de compras, descargado desde la propia app.
-3. Con esa plantilla: generar el archivo desde la compra confirmada (proveedor, fecha, número de factura, líneas con código Lunett, cantidad y costo), probar la importación en IM con una compra de prueba y documentar el resultado.
-4. Evitar el doble registro: las compras importadas del Excel (con su PUR) **ya están en IM** y no deben exportarse otra vez.
-5. Si IM no permite importar compras, el registro sigue siendo manual. En ese caso se puede mejorar el paso manual mostrando la lista de líneas para copiarlas, sin crear ningún archivo que aparente ser importable.
+**Qué falta:**
+1. **Probar el PDF real** en «Purchase Auto-Entry» con una compra y anotar qué campos lee bien IM (proveedor, fecha, número, código, descripción, cantidad, costo) y si confunde el precio de venta con el costo o el total.
+2. Ajustar el diseño del PDF según ese resultado. Si IM toma la columna de precio de venta como importe, se puede sacar a una sección aparte. Esto **solo con el resultado real**, no por suposición.
+3. Averiguar si IM tiene además una importación de compras por plantilla. No hay que suponer que existe.
+4. Mientras no se pruebe, **no presentar la compatibilidad como verificada**.
 
 ## WhatAlo (www.lunettstudio.com): qué falta
 
@@ -156,7 +161,7 @@ Sugerido       = base + envío unitario + empaque unitario + base × % tarjeta +
 
 1. **Railway:** confirmar en *Deployments* que el despliegue activo es el último commit de `main`, que el volumen está en `/data`, y hacer un **Backup** del volumen.
 2. **Borrador de Medcrystal:** revisar si ya usa la fórmula versión 3, aplicar el botón solo si la propietaria lo confirma y comprobar el desglose con la factura real.
-3. **Exportar compras a Invoice Manager:** averiguar si IM importa compras y conseguir su plantilla oficial (ver la sección anterior).
+3. **Invoice Manager:** probar el PDF interno en «Purchase Auto-Entry» con una compra real y ajustar según el resultado (ver la sección anterior).
 4. **WhatAlo:** la clave, la verificación de la API, el patrón de URL, la lectura y vinculación, y la prueba con un producto (ver la sección anterior).
 5. **Lectura automática:** añadir `EXTRACCION_PROVEEDOR=anthropic` y `ANTHROPIC_API_KEY`, y probar con una factura real.
 6. **Decisiones abiertas:** «Otros cargos», fuente de existencias, descontar ventas.
@@ -178,7 +183,7 @@ precios, cantidades, inventario) ni hagas recálculos o migraciones de datos sin
 propietaria; las migraciones solo agregan columnas o tablas; consultar no guarda; nada se asigna,
 aprueba, confirma ni sincroniza solo; cada compra conserva su fórmula (compras.formula_precio); fechas
 en día/mes/año; nunca escribas secretos en el código, los registros ni la documentación. Cada commit
-en main se publica en Railway: ejecuta npm test (97 pruebas), npx tsc --noEmit y npm run build antes
+en main se publica en Railway: ejecuta npm test (101 pruebas), npx tsc --noEmit y npm run build antes
 de subir.
 
 Fórmula vigente (versión 3): costo = neto + impuesto de compra no incluido; base = costo × 2;
@@ -188,8 +193,8 @@ El envío y el empaque no son costo del inventario; el envío cuenta en el total
 No tienes acceso a la base de producción ni al panel de Railway: no afirmes nada sobre producción sin
 que la propietaria lo confirme. Decisiones abiertas: «Otros cargos», la fuente de existencias (libro
 propio o Invoice Manager), descontar ventas y la pantalla de Gastos operacionales.
-Exportar una compra confirmada para Invoice Manager NO existe (solo un paso manual) y no se sabe si IM
-importa compras: no inventes un formato. WhatAlo solo se probó con una API simulada. Ambas tareas
+Para Invoice Manager existe un PDF interno de compra (servicios/pdfCompra.ts) para PROBAR Purchase
+Auto-Entry; su compatibilidad NO está verificada. No inventes formatos de importación. WhatAlo solo se probó con una API simulada. Ambas tareas
 tienen prioridad sobre el rediseño visual. Pregunta antes de
 cambiar cualquier regla de negocio. Responde a la propietaria en español, tratándola de «usted».
 ```
@@ -198,7 +203,8 @@ cambiar cualquier regla de negocio. Responde a la propietaria en español, trat�
 
 | Commit | Fecha (UTC) | Cambio |
 |---|---|---|
-| (siguiente) | 12/12/2026 | Solo documentación: estado por función, exportación de compras a IM (no existe), pendientes de WhatAlo |
+| (siguiente) | 13/12/2026 | PDF interno de compra para probar Purchase Auto-Entry de IM (solo lectura) |
+| `c862c08` | 12/12/2026 | Solo documentación: estado por función, exportación de compras a IM (no existe), pendientes de WhatAlo |
 | `9822e1c` | 12/12/2026 | Solo documentación: continuidad completa (`docs/01`–`07`) |
 | `d0c9e43` | 11/12/2026 23:26 | Fórmula 3: impuesto de compra en el costo; % impuesto solo para el precio; «Otros cargos» oculto |
 | `8776ff2` | 11/12/2026 23:04 | Fórmula 2: costo = neto; envío y empaque aparte |

@@ -4,7 +4,7 @@
 
 ```bash
 npm ci
-npm test                          # vitest run: 10 archivos, 97 pruebas (todas pasan en d0c9e43)
+npm test                          # vitest run: 11 archivos, 101 pruebas
 npx tsc -p tsconfig.json --noEmit # tipos del servidor, la interfaz y las pruebas
 npm run build                     # compila la interfaz
 ```
@@ -23,6 +23,7 @@ npm run build                     # compila la interfaz
 | `tests/codigos.test.ts` | Buscador de códigos: reutilizable solo si coinciden proveedor, categoría, costo y precio; secuencia y siguiente libre sin asignar; asignación pendiente; no modifica fichas existentes |
 | `tests/excel.test.ts` | Importador del Excel con la estructura real (columnas, fórmulas sin modificar el original, PUR, fechas día/mes/año, filas heredadas, costos sin doble descuento), reimportar sin modificar, Invoice Manager por archivos, catálogo, fotos |
 | `tests/inventario.test.ts` | Consultar no guarda; los borradores anteriores conservan su criterio; las compras confirmadas no generan movimientos retroactivos; entradas al confirmar, anulación inversa, código asignado después; inventario inicial a mano y con archivo (revisión, conciliación, no aplicar dos veces); exportación a Excel (dos hojas, filtros, encabezados repetidos, solo lectura) |
+| `tests/pdf-compra.test.ts` | PDF interno de compra: costo de compra y precio de venta aprobado separados, totales sin precios de venta, «Pendiente» en lo que falta; descargarlo no cambia ninguna tabla; compra confirmada con valores guardados; rechazo para históricas, anuladas y sin sesión |
 | `tests/integraciones.test.ts` | Credenciales ausentes, OAuth con PKCE, WhatAlo simulado (vincular, crear sin duplicar, respuesta incierta, reintentos, conflictos, existencias), secretos fuera de los errores |
 | `tests/acceso.test.ts` | Sin sesión no hay datos, CSRF, solo la cuenta propietaria, documentos con enlace firmado, cerrar sesión, panel sin datos inventados |
 | `tests/fechas-web.test.ts` | Campo de fecha del celular: solo números, barras automáticas, fechas imposibles |
