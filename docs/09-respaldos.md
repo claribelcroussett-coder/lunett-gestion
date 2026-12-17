@@ -1,6 +1,8 @@
 # 9. Respaldos y restauración
 
-Documento del 17/12/2026. Rama de trabajo: `respaldos-zip` (**sin unir a `main`**: Railway todavía no la ha desplegado).
+Documento del 17/12/2026.
+
+**Estado:** la propietaria hizo el respaldo independiente de producción con la sección 1 el 17/12/2026: integridad OK, 603 productos, 97 compras, 800 líneas, 19 proveedores, 3 fotos, 40 ventas, 6 documentos, 30 tablas. Guardó el ZIP en su computadora y en OneDrive. Después, la rama `respaldos-zip` se unió a `main`. Desde entonces, los respaldos se descargan en Configuración → Respaldos (sección 2).
 
 ## Qué guarda la aplicación y dónde
 
@@ -49,7 +51,7 @@ Si la consola no funciona en el plan Trial, la alternativa es la opción 2. Ante
 
 ## 2. Respaldo desde la aplicación (Configuración → Respaldos)
 
-Disponible cuando la rama `respaldos-zip` se una a `main` y Railway la despliegue. Esa rama **no trae migraciones**, así que desplegarla no cambia la estructura ni los datos.
+Disponible desde que Railway despliega la versión que une `respaldos-zip` a `main` (17/12/2026). Esa versión **no trae migraciones**: no cambia la estructura ni los datos.
 
 - **«Descargar respaldo completo (ZIP)»** genera el ZIP en una carpeta temporal del contenedor, **lo verifica entero** y lo entrega.
   - **Contenido:** `lunett.db` (copia consistente hecha con la API de respaldo de SQLite, aunque la aplicación esté en uso), `archivos/` (facturas, fotos, logotipo, portadas, Excel), `manifiesto.json` (fecha, versión, migraciones, filas por tabla, huella SHA-256 de cada archivo) y `LEEME.txt`.
@@ -122,7 +124,7 @@ DATA_DIR=./datos-restaurados npm start
 - **Copias reales:** las de 009 y 010 se crearon en una copia local de sus datos. En Railway se habrán creado cuando se desplegó `c24d4f5` o `884d170`, si se desplegaron.
 - **Límite:** estas copias están **en el mismo volumen**. No reemplazan un respaldo descargado: si el volumen se pierde, se pierden con él. Además ocupan espacio: cada una pesa lo que la base.
 
-## Antes de unir `respaldos-zip` a `main`
+## Historial: antes de unir `respaldos-zip` a `main` (hecho el 17/12/2026)
 
 1. **Versión publicada:** confirme qué versión muestra el menú de la aplicación.
    - Si dice `884d170`, las migraciones 009 y 010 ya se aplicaron y el despliegue de `respaldos-zip` no migra nada.
