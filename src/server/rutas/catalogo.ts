@@ -6,6 +6,9 @@ import { usuarioId } from './auth.js';
 import { auditar } from '../db.js';
 import { ErrorUsuario, TIPOS_FOTO } from '../servicios/documentos.js';
 import { tokenAleatorio } from '../servicios/seguridad.js';
+import { visibilidadFoto } from '../servicios/catalogoDigital.js';
+import { esVariante, pregenerar, rutaVariante, validarImagen } from '../servicios/imagenes.js';
+import path from 'node:path';
 import { normalizarCodigo } from '../servicios/compras.js';
 import {
   obtenerProducto, estadoProducto, actualizarFicha, crearProducto, historialCompras, guardarComponentes, detalleComponentes, Producto, CAMPOS_FICHA,
@@ -26,6 +29,7 @@ const EsquemaFicha = z
   .strict();
 
 export function registrarRutasCatalogo(app: FastifyInstance, ctx: Contexto) {
+  const dirCache = path.join(ctx.config.dirDatos, 'cache-imagenes');
   // ----- Documentos privados: enlaces temporales firmados -----
   app.get('/api/documentos/:id/enlace', async (req) => {
     const id = (req.params as { id: string }).id;
@@ -37,11 +41,17 @@ export function registrarRutasCatalogo(app: FastifyInstance, ctx: Contexto) {
 
   app.get('/api/archivos/:id', async (req, rep) => {
     const id = (req.params as { id: string }).id;
-    const q = z.object({ e: z.coerce.number(), f: z.string() }).parse(req.query);
+    const q = z.object({ e: z.coerce.number(), f: z.string(), v: z.string().optional() }).parse(req.query);
     // Requiere sesión (hook) Y firma vigente ligada a la usuaria.
     if (!ctx.firmador.verificar(id, q.e, usuarioId(req), q.f)) throw new ErrorUsuario('Enlace caducado o no válido.', 403);
     const doc = ctx.almacen.obtener(id);
     if (!doc) throw new ErrorUsuario('El documento no existe.', 404);
+    // Miniatura optimizada para la administración (fotos): carga rápida sin tocar el original.
+    if (q.v && esVariante(q.v) && doc.categoria === 'foto') {
+      const ruta = await rutaVariante(dirCache, doc.id, ctx.almacen.rutaAbsoluta(doc), q.v);
+      rep.header('Content-Type', 'image/webp').header('Cache-Control', 'private, max-age=300').header('X-Content-Type-Options', 'nosniff');
+      return rep.send(fs.createReadStream(ruta));
+    }
     rep
       .header('Content-Type', doc.mime)
       .header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(doc.nombre_original)}`)
@@ -146,7 +156,13 @@ export function registrarRutasCatalogo(app: FastifyInstance, ctx: Contexto) {
       if (parte.file.truncated) throw new ErrorUsuario(`La imagen ${parte.filename} supera 25 MB.`);
       const tipoCampo = (parte.fields.tipo as { value?: string } | undefined)?.value;
       const tipo = ['original', 'web', 'redes'].includes(tipoCampo ?? '') ? tipoCampo : 'original';
+      try {
+        await validarImagen(buf);
+      } catch {
+        throw new ErrorUsuario(`No se pudo leer la imagen ${parte.filename}. Use JPG, PNG o WebP.`);
+      }
       const doc = ctx.almacen.guardar(buf, parte.filename, 'foto', TIPOS_FOTO, uid);
+      pregenerar(dirCache, doc.id, ctx.almacen.rutaAbsoluta(doc));
       // Reintentar la misma imagen para el mismo producto no la duplica.
       const existente = ctx.db
         .prepare(`SELECT f.id FROM fotos f JOIN documentos d ON d.id=f.documento_id WHERE f.producto_codigo=? AND d.sha256=? AND f.tipo=?`)
@@ -167,7 +183,7 @@ export function registrarRutasCatalogo(app: FastifyInstance, ctx: Contexto) {
 
   app.patch('/api/fotos/:id', async (req) => {
     const id = Number((req.params as { id: string }).id);
-    const b = z.object({ tipo: z.enum(['original', 'web', 'redes']).optional(), aprobada: z.boolean().optional(), principal: z.boolean().optional() }).strict().parse(req.body);
+    const b = z.object({ tipo: z.enum(['original', 'web', 'redes']).optional(), aprobada: z.boolean().optional(), principal: z.boolean().optional(), visible_catalogo: z.boolean().optional() }).strict().parse(req.body);
     const f = ctx.db.prepare('SELECT * FROM fotos WHERE id = ?').get(id) as { producto_codigo: string; tipo: string; aprobada: number } | undefined;
     if (!f) throw new ErrorUsuario('La foto no existe.', 404);
     ctx.db.transaction(() => {
@@ -181,8 +197,38 @@ export function registrarRutasCatalogo(app: FastifyInstance, ctx: Contexto) {
         ctx.db.prepare('UPDATE fotos SET principal = 0 WHERE producto_codigo = ?').run(f.producto_codigo);
         ctx.db.prepare('UPDATE fotos SET principal = 1 WHERE id = ?').run(id);
       } else if (b.principal === false) ctx.db.prepare('UPDATE fotos SET principal = 0 WHERE id = ?').run(id);
+      if (b.visible_catalogo !== undefined) visibilidadFoto(ctx.db, id, b.visible_catalogo);
     })();
     auditar(ctx.db, usuarioId(req), 'foto.editar', 'foto', id, b);
+    return ctx.db.prepare('SELECT * FROM fotos WHERE id = ?').get(id);
+  });
+
+  /** Reemplaza la imagen de una foto conservando su lugar, principal, visibilidad y aprobación. */
+  app.post('/api/fotos/:id/reemplazar', async (req) => {
+    const id = Number((req.params as { id: string }).id);
+    const f = ctx.db.prepare('SELECT * FROM fotos WHERE id = ?').get(id) as { producto_codigo: string; visible_catalogo: number } | undefined;
+    if (!f) throw new ErrorUsuario('La foto no existe.', 404);
+    const parte = await req.file({ limits: { fileSize: 25 * 1024 * 1024 } });
+    if (!parte) throw new ErrorUsuario('No se recibió ninguna imagen.');
+    const buf = await parte.toBuffer();
+    if (parte.file.truncated) throw new ErrorUsuario('La imagen supera 25 MB.');
+    try {
+      await validarImagen(buf);
+    } catch {
+      throw new ErrorUsuario('No se pudo leer la imagen. Use JPG, PNG o WebP.');
+    }
+    const doc = ctx.almacen.guardar(buf, parte.filename, 'foto', TIPOS_FOTO, usuarioId(req));
+    pregenerar(dirCache, doc.id, ctx.almacen.rutaAbsoluta(doc));
+    // Enlace público nuevo para que nadie vea la imagen anterior guardada en caché.
+    try {
+      ctx.db
+        .prepare('UPDATE fotos SET documento_id = ?, origen = ?, origen_ref = ?, token_catalogo = CASE WHEN visible_catalogo = 1 THEN ? ELSE NULL END, token_publico = CASE WHEN aprobada = 1 THEN ? ELSE NULL END WHERE id = ?')
+        .run(doc.id, 'subida', doc.sha256, tokenAleatorio(24), tokenAleatorio(24), id);
+    } catch (e) {
+      if (String(e).includes('UNIQUE')) throw new ErrorUsuario('Esa imagen ya está en la ficha de este producto.', 409);
+      throw e;
+    }
+    auditar(ctx.db, usuarioId(req), 'foto.reemplazar', 'foto', id, { documento: doc.id });
     return ctx.db.prepare('SELECT * FROM fotos WHERE id = ?').get(id);
   });
 

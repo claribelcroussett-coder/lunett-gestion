@@ -18,6 +18,7 @@ import { registrarRutasCatalogo } from './rutas/catalogo.js';
 import { registrarRutasPanel } from './rutas/panel.js';
 import { registrarRutasImportacion } from './rutas/importaciones.js';
 import { registrarRutasConexiones } from './rutas/conexiones.js';
+import { registrarRutasCatalogoDigital, registrarPaginaCatalogo } from './rutas/catalogoDigital.js';
 
 export interface OpcionesApp {
   config: Config;
@@ -75,6 +76,7 @@ export async function construirApp(o: OpcionesApp): Promise<{ app: FastifyInstan
   registrarRutasCatalogo(app, ctx);
   registrarRutasImportacion(app, ctx);
   registrarRutasConexiones(app, ctx);
+  registrarRutasCatalogoDigital(app, ctx);
 
   // Interfaz web compilada (npm run build). En desarrollo la sirve Vite.
   const dirWeb = o.dirWeb ?? path.resolve('dist/web');
@@ -82,6 +84,7 @@ export async function construirApp(o: OpcionesApp): Promise<{ app: FastifyInstan
     // wildcard: los archivos se buscan en disco en cada petición, así una nueva compilación se sirve sin reiniciar.
     await app.register(fastifyStatic, { root: dirWeb, wildcard: true, index: false });
     app.get('/', (_req, rep) => rep.header('Cache-Control', 'no-cache').sendFile('index.html'));
+    registrarPaginaCatalogo(app, ctx, dirWeb);
     app.setNotFoundHandler((req, rep) => {
       if (/^\/(api|publico|assets)\//.test(req.url)) return rep.code(404).send({ error: 'No encontrado.' });
       // La página de la aplicación no se guarda en caché para que siempre apunte a los recursos vigentes.

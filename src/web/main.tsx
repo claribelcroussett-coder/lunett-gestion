@@ -12,6 +12,7 @@ import Importacion from './paginas/Importacion';
 import Productos from './paginas/Productos';
 import ProductoDetalle from './paginas/ProductoDetalle';
 import Fotos from './paginas/Fotos';
+import CatalogoDigital from './paginas/CatalogoDigital';
 import Componentes from './paginas/Componentes';
 import Inventario from './paginas/Inventario';
 import InventarioInicial from './paginas/InventarioInicial';
@@ -31,6 +32,7 @@ const MENU: [string, string][] = [
   ['/compras', 'Compras y facturas'],
   ['/productos', 'Productos'],
   ['/fotos', 'Fotos'],
+  ['/catalogo-digital', 'Catálogo Digital'],
   ['/componentes', 'Componentes'],
   ['/inventario', 'Inventario y ventas'],
   ['/conexiones', 'Conexiones'],
@@ -125,6 +127,7 @@ function Marco({ usuario, alSalir }: { usuario: Usuario; alSalir: () => void }) 
             <Route path="/compras/:id" element={<CompraDetalle />} />
             <Route path="/importaciones/:id" element={<Importacion />} />
             <Route path="/productos" element={<Productos />} />
+            <Route path="/catalogo-digital" element={<CatalogoDigital />} />
             <Route path="/productos/:codigo" element={<ProductoDetalle />} />
             <Route path="/fotos" element={<Fotos />} />
             <Route path="/componentes" element={<Componentes />} />

@@ -13,28 +13,87 @@ interface Foto {
   principal: number;
   aprobada: number;
   origen: string;
+  visible_catalogo?: number;
 }
 const TIPOS_FOTO: Record<string, string> = { original: 'Original', web: 'Para web', redes: 'Para redes' };
 
-/** Imagen privada: se pide un enlace temporal firmado justo antes de mostrarla. */
-export function ImagenPrivada({ documento, alt }: { documento: string; alt: string }) {
+/** Imagen privada: se pide un enlace temporal firmado justo antes de mostrarla (miniatura optimizada). */
+export function ImagenPrivada({ documento, alt, alAmpliar }: { documento: string; alt: string; alAmpliar?: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     let vivo = true;
     enlaceDocumento(documento)
-      .then((u) => vivo && setUrl(u))
+      .then((u) => vivo && setUrl(`${u}&v=mini`))
       .catch(() => {});
     return () => {
       vivo = false;
     };
   }, [documento]);
-  return <div className="img" role="img" aria-label={alt} style={url ? { backgroundImage: `url("${url}")` } : {}} />;
+  return (
+    <div
+      className={`img ${alAmpliar ? 'ampliable' : ''}`}
+      role={alAmpliar ? 'button' : 'img'}
+      tabIndex={alAmpliar ? 0 : undefined}
+      aria-label={alAmpliar ? `Ampliar ${alt}` : alt}
+      onClick={alAmpliar}
+      onKeyDown={(e) => e.key === 'Enter' && alAmpliar?.()}
+      style={url ? { backgroundImage: `url("${url}")` } : {}}
+    />
+  );
+}
+
+/** Foto ampliada (versión optimizada grande), con paso entre fotos. */
+function VisorPrivado({ documentos, inicio, cerrar }: { documentos: string[]; inicio: number; cerrar: () => void }) {
+  const [i, setI] = useState(inicio);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    setUrl(null);
+    enlaceDocumento(documentos[i])
+      .then((u) => vivo && setUrl(`${u}&v=web`))
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [documentos, i]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') cerrar();
+      if (e.key === 'ArrowRight') setI((x) => Math.min(documentos.length - 1, x + 1));
+      if (e.key === 'ArrowLeft') setI((x) => Math.max(0, x - 1));
+    };
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, [cerrar, documentos.length]);
+  return (
+    <div className="visor-foto" role="dialog" aria-label="Foto ampliada" onClick={cerrar}>
+      <div className="visor-foto-in" onClick={(e) => e.stopPropagation()}>
+        {url ? <img src={url} alt={`Foto ${i + 1}`} /> : <Cargando />}
+        <div className="acciones" style={{ justifyContent: 'center' }}>
+          <button disabled={i === 0} onClick={() => setI(i - 1)}>
+            ← Anterior
+          </button>
+          <span className="tenue">
+            {i + 1} / {documentos.length}
+          </span>
+          <button disabled={i === documentos.length - 1} onClick={() => setI(i + 1)}>
+            Siguiente →
+          </button>
+          <button onClick={cerrar}>Cerrar</button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function GaleriaProducto({ codigo, fotos, alCambiar }: { codigo: string; fotos: Foto[]; alCambiar: () => void }) {
   const { ocupado, ejecutar } = useAccion();
   const [tipo, setTipo] = useState('original');
+  const [ampliada, setAmpliada] = useState<number | null>(null);
+  const [reemplazo, setReemplazo] = useState<number | null>(null);
   const entrada = useRef<HTMLInputElement>(null);
+  const entradaReemplazo = useRef<HTMLInputElement>(null);
+  const ordenadas = [...fotos].sort((a, b) => a.tipo.localeCompare(b.tipo) || a.orden - b.orden || a.id - b.id);
   const editar = (id: number, cambios: Record<string, unknown>) => ejecutar(() => api('PATCH', `/api/fotos/${id}`, cambios)).then(alCambiar).catch(() => {});
   async function mover(f: Foto, delta: number) {
     const grupo = fotos.filter((x) => x.tipo === f.tipo).sort((a, b) => a.orden - b.orden || a.id - b.id);
@@ -72,23 +131,40 @@ export function GaleriaProducto({ codigo, fotos, alCambiar }: { codigo: string; 
             alCambiar();
           }}
         />
-        <small className="tenue">Las imágenes se guardan tal cual, sin retocar el producto.</small>
+        <input
+          ref={entradaReemplazo}
+          type="file"
+          hidden
+          accept="image/jpeg,image/png,image/webp"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f || reemplazo === null) return;
+            await ejecutar(() => subir(`/api/fotos/${reemplazo}/reemplazar`, [f]), 'Foto reemplazada.').catch(() => {});
+            setReemplazo(null);
+            alCambiar();
+          }}
+        />
+        <small className="tenue">Puede elegir varias a la vez. El original se guarda tal cual; el catálogo usa una copia optimizada sin datos de ubicación.</small>
       </div>
       {fotos.length === 0 ? (
         <p className="tenue">Sin fotos.</p>
       ) : (
         <div className="galeria">
-          {[...fotos]
-            .sort((a, b) => a.tipo.localeCompare(b.tipo) || a.orden - b.orden || a.id - b.id)
-            .map((f) => (
+          {ordenadas
+            .map((f, n) => (
               <div key={f.id} className={`foto ${f.principal ? 'principal' : ''}`}>
-                <ImagenPrivada documento={f.documento_id} alt={`${codigo} ${f.tipo}`} />
+                <ImagenPrivada documento={f.documento_id} alt={`${codigo} ${f.tipo}`} alAmpliar={() => setAmpliada(n)} />
                 <div className="pie">
                   <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                     {f.principal ? <span className="chip oro">Principal</span> : null}
                     {f.aprobada ? <span className="chip verde">Aprobada</span> : <span className="chip ambar">Sin aprobar</span>}
                     {f.origen === 'google_drive' && <span className="chip azul">Drive</span>}
+                    {f.visible_catalogo ? <span className="chip oro">En el catálogo</span> : null}
                   </div>
+                  <label className="check" style={{ fontSize: '0.8rem' }}>
+                    <input type="checkbox" checked={!!f.visible_catalogo} onChange={(e) => editar(f.id, { visible_catalogo: e.target.checked })} /> Visible en el catálogo
+                  </label>
                   <select value={f.tipo} onChange={(e) => editar(f.id, { tipo: e.target.value })} style={{ minHeight: 32, padding: '4px 6px' }}>
                     {Object.entries(TIPOS_FOTO).map(([k, v]) => (
                       <option key={k} value={k}>
@@ -112,6 +188,16 @@ export function GaleriaProducto({ codigo, fotos, alCambiar }: { codigo: string; 
                       →
                     </button>
                     <button
+                      className="mini"
+                      title="Reemplazar esta imagen conservando su lugar y opciones"
+                      onClick={() => {
+                        setReemplazo(f.id);
+                        entradaReemplazo.current?.click();
+                      }}
+                    >
+                      Reemplazar
+                    </button>
+                    <button
                       className="mini peligro"
                       title="Eliminar"
                       onClick={async () => {
@@ -128,8 +214,9 @@ export function GaleriaProducto({ codigo, fotos, alCambiar }: { codigo: string; 
             ))}
         </div>
       )}
+      {ampliada !== null && <VisorPrivado documentos={ordenadas.map((f) => f.documento_id)} inicio={ampliada} cerrar={() => setAmpliada(null)} />}
       <p className="tenue" style={{ marginTop: 10 }}>
-        <small>Para publicar en la tienda se usa la foto principal aprobada (no «Original» sin aprobar). Las fotos «Para redes» no se envían a la web.</small>
+        <small>Catálogo digital: se muestran las fotos marcadas «Visible en el catálogo», empezando por la principal. Para publicar en la tienda se usa la foto principal aprobada (no «Original» sin aprobar). Las fotos «Para redes» no se envían a la web.</small>
       </p>
     </>
   );

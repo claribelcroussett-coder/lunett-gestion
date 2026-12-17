@@ -14,6 +14,17 @@ const intentos = new Map<string, { n: number; desde: number }>();
 const version = (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.LUNETT_VERSION || '').slice(0, 7) || 'desconocida';
 const PUBLICAS = new Set(['POST /api/sesion', 'GET /api/salud']);
 
+/** Usuario de la sesión de la petición, o null. También lo usan las rutas públicas para la vista previa de la propietaria. */
+export function usuarioDeSesion(ctx: Contexto, req: FastifyRequest): { id: number; email: string; nombre: string } | null {
+  const token = req.cookies[COOKIE];
+  if (!token) return null;
+  const fila = ctx.db
+    .prepare(`SELECT u.id, u.email, u.nombre, s.expira_en FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id WHERE s.token_hash = ? AND u.activo = 1`)
+    .get(sha256(token)) as { id: number; email: string; nombre: string; expira_en: string } | undefined;
+  if (fila && fila.expira_en > new Date().toISOString() && accesoPermitido(ctx, fila.email)) return { id: fila.id, email: fila.email, nombre: fila.nombre };
+  return null;
+}
+
 export function registrarAuth(app: FastifyInstance, ctx: Contexto) {
   app.decorateRequest('usuario', null);
 
@@ -27,17 +38,12 @@ export function registrarAuth(app: FastifyInstance, ctx: Contexto) {
       if (origen && ctx.config.urlPublica && origen !== new URL(ctx.config.urlPublica).origin) return rep.code(403).send({ error: 'Origen no permitido.' });
     }
     if (PUBLICAS.has(`${req.method} ${ruta}`)) return;
-    const token = req.cookies[COOKIE];
-    if (token) {
-      const fila = ctx.db
-        .prepare(
-          `SELECT u.id, u.email, u.nombre, s.expira_en FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id WHERE s.token_hash = ? AND u.activo = 1`,
-        )
-        .get(sha256(token)) as { id: number; email: string; nombre: string; expira_en: string } | undefined;
-      if (fila && fila.expira_en > new Date().toISOString() && accesoPermitido(ctx, fila.email)) {
-        req.usuario = { id: fila.id, email: fila.email, nombre: fila.nombre };
-        return;
-      }
+    // Catálogo público: solo lectura de datos comerciales autorizados (ver rutas/catalogoDigital.ts).
+    if (ruta.startsWith('/api/publico/')) return;
+    const u = usuarioDeSesion(ctx, req);
+    if (u) {
+      req.usuario = u;
+      return;
     }
     return rep.code(401).send({ error: 'Inicie sesión para continuar.' });
   });

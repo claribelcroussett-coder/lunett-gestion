@@ -76,6 +76,7 @@ Dockerfile, docker-entrypoint.sh, .env.example, README.md, DESPLIEGUE.md, CONTIN
 | 005_precio_por_factura | `compras.empaque_unitario_cent`, `tarjeta_pct`, `impuesto_venta_pct` |
 | 006_inventario | `compras.empaque_separado`, `inventario_cortes`, `inventario_corte_lineas`, `inventario_corte_compras`, `movimientos_inventario` |
 | 007_formula_precio_2 | `compras.formula_precio` (vacío = anterior, 2, 3) |
+| 009_catalogo_digital | Catálogo Digital: columnas de publicación en `productos`, visibilidad y enlace propio en `fotos`, tablas `colecciones` y `producto_colecciones`. Solo agrega. Antes de aplicar migraciones pendientes se guarda una copia completa de la base en `DATA_DIR/respaldos/` |
 | 008_ajustes_precio | `lineas_compra.precio_sugerido_ajustado_cent` (sugerido escrito a mano; recalcular no lo pisa) y `precio_final_propuesto_cent` (precio final guardado sin aprobar). Solo agrega columnas |
 
 ### Tablas y relaciones principales

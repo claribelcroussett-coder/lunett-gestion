@@ -5,6 +5,8 @@ import { Cabecera, Cargando, Chip, ESTADO_COMPRA, fecha, fechaHora, rd, useAccio
 import { EstadoProducto, TIPO_PRODUCTO } from './Productos';
 import { GaleriaProducto } from './Fotos';
 import { EditorComponentes } from './Componentes';
+import { copiarEnlace } from './CatalogoDigital';
+import { useAviso } from '../util';
 
 interface Detalle {
   producto: Record<string, any>;
@@ -86,7 +88,7 @@ export default function ProductoDetalle() {
               <input value={f.unidad_venta ?? ''} placeholder="unidad, par, juego…" onChange={(x) => setF({ ...f, unidad_venta: x.target.value })} />
             </label>
             <label className="campo ancho">
-              <span>Descripción para la web</span>
+              <span>Descripción comercial (catálogo digital y tienda web)</span>
               <textarea rows={4} value={f.descripcion_web ?? ''} onChange={(x) => setF({ ...f, descripcion_web: x.target.value })} />
             </label>
             <label className="campo ancho">
@@ -226,6 +228,8 @@ export default function ProductoDetalle() {
         )}
       </div>
 
+      <SeccionCatalogo codigo={cod} tipo={p.tipo} />
+
       <div className="tarjeta">
         <h2>Fotos</h2>
         <GaleriaProducto codigo={cod} fotos={d.fotos} alCambiar={recargar} />
@@ -237,5 +241,103 @@ export default function ProductoDetalle() {
         <EditorComponentes codigo={cod} detalle={d.componentes} alGuardar={recargar} />
       </div>
     </>
+  );
+}
+
+interface DatosCatalogo {
+  publicado: boolean;
+  destacado: boolean;
+  novedad: boolean;
+  temporada: string | null;
+  colecciones: number[];
+  visible: boolean;
+  motivos: string[];
+}
+
+/** Opciones del Catálogo Digital de este código. No toca precio, costo ni existencias: esos salen del inventario. */
+function SeccionCatalogo({ codigo, tipo }: { codigo: string; tipo: string }) {
+  const { datos: d, recargar } = useDatos(() => api<DatosCatalogo>('GET', `/api/productos/${encodeURIComponent(codigo)}/catalogo`), [codigo]);
+  const { datos: cols } = useDatos(() => api<{ id: number; nombre: string; activa: number }[]>('GET', '/api/colecciones'));
+  const [f, setF] = useState<DatosCatalogo | null>(null);
+  const { ocupado, ejecutar } = useAccion();
+  const avisar = useAviso();
+  useEffect(() => {
+    if (d) setF({ ...d });
+  }, [d]);
+  if (!d || !f) return null;
+  const enlace = `${location.origin}/catalogo/p/${encodeURIComponent(codigo)}`;
+  const cambiado = JSON.stringify({ ...f, visible: 0, motivos: 0 }) !== JSON.stringify({ ...d, visible: 0, motivos: 0 });
+  return (
+    <div className="tarjeta" id="catalogo">
+      <h2>Catálogo digital</h2>
+      {tipo !== 'venta' ? (
+        <p className="tenue">Solo los productos para vender se publican en el catálogo.</p>
+      ) : (
+        <>
+          <p>
+            {d.visible ? <span className="chip verde">Visible para clientes</span> : <span className="chip ambar">No visible: {d.motivos.join(', ')}</span>}
+          </p>
+          <div className="campos">
+            <label className="check">
+              <input type="checkbox" checked={f.publicado} onChange={(e) => setF({ ...f, publicado: e.target.checked })} /> Publicar en el catálogo
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={f.destacado} onChange={(e) => setF({ ...f, destacado: e.target.checked })} /> Destacado
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={f.novedad} onChange={(e) => setF({ ...f, novedad: e.target.checked })} /> Novedad
+            </label>
+            <label className="campo">
+              <span>Temporada</span>
+              <input value={f.temporada ?? ''} placeholder="Ej.: Navidad 2026" onChange={(e) => setF({ ...f, temporada: e.target.value })} />
+            </label>
+            <div className="campo ancho">
+              <span>Colecciones</span>
+              {cols && cols.length ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px' }}>
+                  {cols.map((c) => (
+                    <label key={c.id} className="check">
+                      <input
+                        type="checkbox"
+                        checked={f.colecciones.includes(c.id)}
+                        onChange={(e) => setF({ ...f, colecciones: e.target.checked ? [...f.colecciones, c.id] : f.colecciones.filter((x) => x !== c.id) })}
+                      />{' '}
+                      {c.nombre}
+                      {c.activa ? '' : ' (inactiva)'}
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <small className="tenue">
+                  Sin colecciones. Créelas en <Link to="/catalogo-digital">Catálogo Digital</Link>.
+                </small>
+              )}
+            </div>
+          </div>
+          <div className="acciones">
+            <button
+              className="primario"
+              disabled={ocupado || !cambiado}
+              onClick={() =>
+                ejecutar(() => api('PUT', `/api/productos/${encodeURIComponent(codigo)}/catalogo`, { publicado: f.publicado, destacado: f.destacado, novedad: f.novedad, temporada: f.temporada || null, colecciones: f.colecciones }), 'Catálogo guardado.')
+                  .then(recargar)
+                  .catch(() => {})
+              }
+            >
+              Guardar catálogo
+            </button>
+            <button onClick={() => copiarEnlace(enlace, avisar)}>Copiar enlace del artículo</button>
+            <a className="boton" href={`/catalogo/p/${encodeURIComponent(codigo)}`} target="_blank" rel="noreferrer">
+              Ver como cliente
+            </a>
+          </div>
+          <p className="tenue">
+            <small>
+              La descripción comercial, el material y la categoría se editan en la ficha. El precio es el precio final vigente y la disponibilidad sale del inventario. Las fotos que se ven son las marcadas «Visible en el catálogo».
+            </small>
+          </p>
+        </>
+      )}
+    </div>
   );
 }

@@ -13,8 +13,34 @@ export function abrirBD(archivo: string): DB {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
+  if (archivo !== ':memory:') respaldarAntesDeMigrar(db, archivo);
   migrar(db);
   return db;
+}
+
+/** Migraciones de la carpeta que todavía no se aplicaron en esta base. */
+export function migracionesPendientes(db: DB): string[] {
+  const existe = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='migraciones'").get();
+  const aplicadas = existe ? new Set((db.prepare('SELECT nombre FROM migraciones').all() as { nombre: string }[]).map((r) => r.nombre)) : new Set<string>();
+  return fs.readdirSync(dirMigraciones).filter((f) => /^\d+_.*\.sql$/.test(f) && !aplicadas.has(f)).sort();
+}
+
+/**
+ * Antes de cambiar la estructura de una base con datos, guarda una copia completa y consistente
+ * (VACUUM INTO) en DATA_DIR/respaldos/antes-de-migrar_<fecha>_<primera-migracion>.db.
+ * Una base nueva (sin tablas) no se respalda. Si la copia falla, no se migra.
+ */
+export function respaldarAntesDeMigrar(db: DB, archivo: string): string | null {
+  const conDatos = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='migraciones'").get();
+  if (!conDatos) return null;
+  const pendientes = migracionesPendientes(db);
+  if (!pendientes.length) return null;
+  const dir = path.join(path.dirname(archivo), 'respaldos');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const sello = new Date().toISOString().replace(/[:.]/g, '-');
+  const destino = path.join(dir, `antes-de-migrar_${sello}_${pendientes[0].replace(/\.sql$/, '')}.db`);
+  db.prepare('VACUUM INTO ?').run(destino);
+  return destino;
 }
 
 /** Aplica, en orden y una sola vez, los archivos NNN_*.sql de la carpeta de migraciones. */
