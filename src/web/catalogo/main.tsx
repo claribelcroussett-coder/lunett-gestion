@@ -6,7 +6,7 @@ import '@fontsource/cormorant-garamond/latin-500.css';
 import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
 import './catalogo.css';
-import { Catalogo, Cliente, MAX_POR_ARTICULO, Producto, compartir, enlaceCategoria, enlaceColeccion, enlaceProducto, precio, useCatalogo, useCliente } from './datos';
+import { Catalogo, Cliente, MAX_POR_ARTICULO, Producto, compartir, enlaceCatalogo, enlaceCategoria, enlaceColeccion, enlaceProducto, precio, useCatalogo, useCliente } from './datos';
 
 // ---------- Iconos de línea (sin adornos) ----------
 const Icono = ({ d, relleno = false, tam = 22 }: { d: string; relleno?: boolean; tam?: number }) => (
@@ -22,6 +22,9 @@ const I = {
   atras: 'M15 18l-6-6 6-6',
   cerrar: 'M6 6l12 12M18 6 6 18',
   filtros: 'M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4',
+  instagram: 'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zm5 5a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm5.5-1.5v.01',
+  whatsapp: 'M4 20l1.3-3.9A8 8 0 1 1 8 19.3L4 20zm5-12c-.5 0-1 .6-1 1.4 0 2.4 3.2 5.6 5.6 5.6.8 0 1.4-.5 1.4-1l-.2-.9-1.8-.7-.8.8c-1-.4-2.2-1.6-2.6-2.6l.8-.8-.7-1.8L9 8z',
+  web: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm-9-9h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z',
 };
 
 function Toast({ texto }: { texto: string | null }) {
@@ -185,6 +188,19 @@ function Explorar({ c, cliente, fijo }: { c: Catalogo; cliente: Cliente; fijo?: 
         <button className="cat-boton-texto" onClick={() => setPanel(true)}>
           <Icono d={I.filtros} tam={16} /> Filtrar{filtrosActivos ? ` (${filtrosActivos})` : ''}
         </button>
+        {(filtrosActivos > 0 || f.q) && (
+          <button
+            className="cat-boton-texto"
+            aria-label="Compartir esta búsqueda"
+            onClick={async () => {
+              const url = enlaceCatalogo(location.pathname.replace(/^\/catalogo/, '') + location.search);
+              const r = await compartir('Selección Lunett', url);
+              if (r === 'copiado') toast.mostrar('Enlace copiado');
+            }}
+          >
+            <Icono d={I.compartir} tam={16} />
+          </button>
+        )}
         <span className="cat-conteo">{lista.length} {lista.length === 1 ? 'pieza' : 'piezas'}</span>
         <select value={f.orden} onChange={(e) => fijar('orden', e.target.value === 'novedades' ? '' : e.target.value)} aria-label="Ordenar">
           <option value="novedades">Novedades</option>
@@ -208,7 +224,7 @@ function Explorar({ c, cliente, fijo }: { c: Catalogo; cliente: Cliente; fijo?: 
           <h2>Colecciones</h2>
           <div className="cat-colecciones">
             {c.colecciones.map((x) => {
-              const foto = c.productos.find((p) => p.colecciones.some((y) => y.slug === x.slug) && p.fotos[0])?.fotos[0];
+              const foto = x.portada ?? c.productos.find((p) => p.colecciones.some((y) => y.slug === x.slug) && p.fotos[0])?.fotos[0];
               return (
                 <Link key={x.slug} to={`/coleccion/${x.slug}`} className="cat-coleccion">
                   {foto && <img src={foto.mini} alt="" loading="lazy" />}
@@ -685,6 +701,23 @@ function Aplicacion() {
       </Routes>
       <footer className="cat-pie">
         {datos.logo && <img src={datos.logo} alt="Lunett" />}
+        <nav className="cat-pie-enlaces" aria-label="Lunett en otros canales">
+          {datos.enlaces.instagram && (
+            <a href={datos.enlaces.instagram} target="_blank" rel="noreferrer">
+              <Icono d={I.instagram} tam={18} /> Instagram
+            </a>
+          )}
+          {datos.enlaces.whatsapp && (
+            <a href={datos.enlaces.whatsapp} target="_blank" rel="noreferrer">
+              <Icono d={I.whatsapp} tam={18} /> WhatsApp
+            </a>
+          )}
+          {datos.enlaces.sitio_web && (
+            <a href={datos.enlaces.sitio_web} target="_blank" rel="noreferrer">
+              <Icono d={I.web} tam={18} /> {datos.enlaces.sitio_web.replace(/^https?:\/\/(www\.)?/, '')}
+            </a>
+          )}
+        </nav>
         <p>Precios en pesos dominicanos. Pedidos por WhatsApp.</p>
       </footer>
     </>

@@ -46,11 +46,20 @@ async function preparar() {
   await compraConPrecio(e, 'D004', 5, '200', 60_000);
   await e.pedir('PATCH', '/api/productos/D004', { nombre: 'Anillo no publicado' });
   await e.pedir('POST', '/api/catalogo-digital/publicar', { codigos: ['A001', 'B002', 'C003'], publicar: true });
+  // Cada artículo visible necesita al menos una foto autorizada para el catálogo.
+  for (const c of ['A001', 'B002', 'C003', 'D004']) await fotoVisible(e, c, '#d8c4a0');
   await e.pedir('PUT', '/api/catalogo-digital/config', { fuente_existencias: 'lunett', whatsapp: '809 555 0100', habilitado: true });
   return e;
 }
 
 const publico = (e: Entorno, url: string) => e.app.inject({ method: 'GET', url });
+
+async function fotoVisible(e: Entorno, codigo: string, color: string) {
+  const r = await e.subir(`/api/productos/${codigo}/fotos`, [{ nombre: `${codigo}.jpg`, datos: await foto(color, 800), tipo: 'image/jpeg' }]);
+  expect(r.status).toBe(200);
+  await e.pedir('PATCH', `/api/fotos/${r.json.creadas[0]}`, { visible_catalogo: true });
+  return r.json.creadas[0] as number;
+}
 
 describe('Catálogo público: solo lectura y solo datos autorizados', () => {
   it('muestra solo lo publicado, con precio final vigente y existencia; sin costos, proveedores, facturas ni cantidades', async () => {
@@ -176,7 +185,7 @@ describe('Fotos del catálogo', () => {
     await e.pedir('PATCH', `/api/fotos/${f1}`, { visible_catalogo: true });
     await e.pedir('PATCH', `/api/fotos/${f2}`, { visible_catalogo: true, principal: true });
     let p = (await publico(e, '/api/publico/catalogo/productos/A001')).json();
-    expect(p.fotos).toHaveLength(2); // f3 no es visible
+    expect(p.fotos).toHaveLength(3); // la de preparar + f1 y f2; f3 no es visible
     // La principal va primero.
     const tokPrincipal = (e.ctx.db.prepare('SELECT token_catalogo t FROM fotos WHERE id=?').get(f2) as { t: string }).t;
     expect(p.fotos[0].web).toContain(tokPrincipal);
@@ -201,10 +210,11 @@ describe('Fotos del catálogo', () => {
     expect(r.json).toMatchObject({ id: f2, principal: 1, visible_catalogo: 1 });
     expect((await publico(e, urlAnterior)).statusCode).toBe(404);
     p = (await publico(e, '/api/publico/catalogo/productos/A001')).json();
-    expect(p.fotos).toHaveLength(2);
+    expect(p.fotos).toHaveLength(3);
 
     // Ocultar una foto retira su enlace.
-    const urlF1 = p.fotos[1].web;
+    const tokF1 = (e.ctx.db.prepare('SELECT token_catalogo t FROM fotos WHERE id=?').get(f1) as { t: string }).t;
+    const urlF1 = p.fotos.find((x: any) => x.web.includes(tokF1)).web;
     await e.pedir('PATCH', `/api/fotos/${f1}`, { visible_catalogo: false });
     expect((await publico(e, urlF1)).statusCode).toBe(404);
     // Producto oculto: tampoco sus fotos.
@@ -227,7 +237,7 @@ describe('Administración del catálogo', () => {
     await e.pedir('PUT', '/api/productos/A001/catalogo', { colecciones: [col.json.id], destacado: true, novedad: true, temporada: 'Navidad 2026' });
     const d = (await e.pedir('GET', '/api/catalogo-digital')).json;
     const por = Object.fromEntries(d.productos.map((p: any) => [p.codigo, p]));
-    expect(por.A001).toMatchObject({ visible: true, fotos_visibles: 0, tiene_descripcion: true, cantidad: 3, colecciones: ['Navidad Dorada'] });
+    expect(por.A001).toMatchObject({ visible: true, fotos_visibles: 1, tiene_descripcion: true, cantidad: 3, colecciones: ['Navidad Dorada'] });
     expect(por.B002.motivos).toContain('sin precio final vigente');
     expect(por.C003.motivos).toContain('agotado');
     expect(por.D004.motivos).toContain('no publicado');

@@ -248,3 +248,51 @@ export async function exportarProductos(db: DB, almacen: AlmacenDocumentos, codi
   auditar(db, usuarioId, 'invoice_manager.exportar', 'documento', docSalida.id, { productos: filas.length, omitidos: omitidos.length });
   return { documento: docSalida.id, nombre, productos: filas.length, omitidos, operacion: op.id };
 }
+
+/**
+ * Diferencias entre las existencias de una importación (vista previa) y la última aplicada, por código.
+ * Solo informa: no cambia nada. Los productos, fotos, descripciones, precios y publicación nunca se tocan al importar existencias.
+ */
+export function diferenciasExistencias(db: DB, importacionId: number) {
+  const anterior = db
+    .prepare(`SELECT id, fecha_corte, aplicada_en, archivo_nombre FROM importaciones WHERE tipo='im_existencias' AND estado='aplicada' AND id <> ? ORDER BY fecha_corte DESC, id DESC LIMIT 1`)
+    .get(importacionId) as { id: number; fecha_corte: string; aplicada_en: string | null; archivo_nombre: string } | undefined;
+  const antes = new Map<string, number>();
+  if (anterior) for (const r of db.prepare('SELECT producto_codigo, cantidad FROM existencias WHERE importacion_id = ?').all(anterior.id) as { producto_codigo: string; cantidad: string }[]) antes.set(r.producto_codigo, Number(r.cantidad) || 0);
+  const nuevas = new Map<string, { cantidad: number; nombre: string | null }>();
+  for (const f of db.prepare(`SELECT datos_json FROM filas_importadas WHERE importacion_id = ? AND clasificacion = 'existencia'`).all(importacionId) as { datos_json: string }[]) {
+    const d = JSON.parse(f.datos_json) as { codigo: string; nombre?: string | null; cantidad: string | number };
+    nuevas.set(d.codigo, { cantidad: Number(d.cantidad) || 0, nombre: d.nombre ?? null });
+  }
+  const nombreDe = db.prepare('SELECT nombre FROM productos WHERE codigo = ?');
+  type Fila = { codigo: string; nombre: string | null; antes: number | null; despues: number | null; conocido: boolean };
+  const filas: Fila[] = [];
+  let sinCambio = 0;
+  for (const [codigo, n] of nuevas) {
+    const a = antes.has(codigo) ? antes.get(codigo)! : null;
+    const p = nombreDe.get(codigo) as { nombre: string | null } | undefined;
+    if (a === n.cantidad && p) {
+      sinCambio++;
+      continue;
+    }
+    filas.push({ codigo, nombre: p?.nombre ?? n.nombre, antes: a, despues: n.cantidad, conocido: !!p });
+  }
+  for (const [codigo, a] of antes) {
+    if (nuevas.has(codigo)) continue;
+    const p = nombreDe.get(codigo) as { nombre: string | null } | undefined;
+    filas.push({ codigo, nombre: p?.nombre ?? null, antes: a, despues: null, conocido: !!p });
+  }
+  filas.sort((x, y) => x.codigo.localeCompare(y.codigo, 'es', { numeric: true }));
+  return {
+    anterior: anterior ?? null,
+    total_codigos: nuevas.size,
+    sin_cambio: sinCambio,
+    cambian: filas.filter((f) => f.conocido && f.antes !== null && f.despues !== null).length,
+    nuevos_en_archivo: filas.filter((f) => f.antes === null).length,
+    ya_no_aparecen: filas.filter((f) => f.despues === null).length,
+    desconocidos: filas.filter((f) => !f.conocido && f.despues !== null).length,
+    se_agotan: filas.filter((f) => (f.antes ?? 0) > 0 && (f.despues ?? 0) <= 0).length,
+    se_reponen: filas.filter((f) => (f.antes ?? 0) <= 0 && (f.despues ?? 0) > 0).length,
+    filas,
+  };
+}

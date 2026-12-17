@@ -21,6 +21,7 @@ interface Panel {
 export default function Inicio() {
   const { datos: p, error } = useDatos(() => api<Panel>('GET', '/api/panel'));
   const { datos: con } = useDatos(() => api<{ sistema: string; nombre: string; estado: string }[]>('GET', '/api/conexiones'));
+  const { datos: ex } = useDatos(() => api<{ fuente: string | null; alerta: boolean; dias_sin_actualizar: number | null; alerta_dias: number }>('GET', '/api/catalogo-digital/existencias'));
   if (!p) return <Cargando error={error} />;
   const vacio = p.productos_total === 0 && p.compras_confirmadas === 0 && p.facturas_pendientes_revision === 0 && p.compras_historicas === 0;
   return (
@@ -30,6 +31,19 @@ export default function Inicio() {
           Nueva compra
         </Link>
       </Cabecera>
+
+      {ex?.alerta && (
+        <div className="aviso alerta siguiente-paso">
+          <span>
+            <strong>Existencias del catálogo desactualizadas.</strong>{' '}
+            {ex.dias_sin_actualizar === null ? 'Todavía no hay existencias importadas.' : `Última actualización hace ${ex.dias_sin_actualizar} día(s).`}{' '}
+            {ex.fuente === 'invoice_manager' ? 'Importe el archivo de existencias de Invoice Manager.' : ''}
+          </span>
+          <Link className="boton" to={ex.fuente === 'invoice_manager' ? '/inventario' : '/catalogo-digital'}>
+            {ex.fuente === 'invoice_manager' ? 'Importar existencias' : 'Ver Catálogo Digital'}
+          </Link>
+        </div>
+      )}
 
       {vacio && (
         <div className="tarjeta">

@@ -4,7 +4,7 @@ Punto de entrada para cualquier desarrollador o IA que continúe el proyecto sin
 
 - **Código documentado:** commit `d0c9e43` (rama `main`, 11/12/2026, 23:26 UTC). Los commits posteriores solo cambian documentación.
 - **Documentación:** actualizada el 12/12/2026.
-- **Estado de las pruebas:** 121 de 121 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
+- **Estado de las pruebas:** 129 de 129 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
 
 ## Qué leer primero
 
@@ -161,7 +161,7 @@ Sugerido       = base + envío unitario + empaque unitario + base × % tarjeta +
 - Tratamiento de «Otros cargos». Hoy solo cuenta en el cuadre y el campo está oculto en las compras nuevas.
 - Qué fuente de existencias manda para el panel y para WhatAlo: el libro de Lunett Gestión o el archivo de Invoice Manager. También, si las ventas deben restarse del libro.
 - Campos de la futura pantalla «Gastos operacionales».
-- Catálogo Digital: fuente de existencias (inventario de Lunett Gestión o Invoice Manager), logotipo original y WhatsApp comercial.
+- Catálogo Digital: la propietaria eligió Invoice Manager como fuente de existencias (debe marcarlo en la pantalla). Falta subir el logotipo original, el Instagram y revisar antes de abrirlo. El catálogo sigue cerrado hasta que ella lo autorice.
 - Si Simple Invoice Manager admite importar compras por archivo y con qué plantilla.
 - Enlace real de un producto de www.lunettstudio.com para el patrón de URL de WhatAlo.
 
@@ -191,7 +191,7 @@ precios, cantidades, inventario) ni hagas recálculos o migraciones de datos sin
 propietaria; las migraciones solo agregan columnas o tablas; consultar no guarda; nada se asigna,
 aprueba, confirma ni sincroniza solo; cada compra conserva su fórmula (compras.formula_precio); fechas
 en día/mes/año; nunca escribas secretos en el código, los registros ni la documentación. Cada commit
-en main se publica en Railway: ejecuta npm test (121 pruebas), npx tsc --noEmit y npm run build antes
+en main se publica en Railway: ejecuta npm test (129 pruebas), npx tsc --noEmit y npm run build antes
 de subir.
 
 Fórmula vigente (versión 3): costo = neto + impuesto de compra no incluido; base = costo × 2;
@@ -211,7 +211,8 @@ cambiar cualquier regla de negocio. Responde a la propietaria en español, trat�
 
 | Commit | Fecha (UTC) | Cambio |
 |---|---|---|
-| (siguiente) | 17/12/2026 | Catálogo Digital Lunett: público de solo lectura, fotos optimizadas, WhatsApp, administración; respaldo antes de migrar |
+| (siguiente) | 17/12/2026 | Catálogo: logotipo en encabezado, pie con enlaces, precios sin decimales, nombre comercial, foto obligatoria, categorías en bloque, colecciones con portada, enlaces con filtros, diferencias de Invoice Manager, alerta de existencias, carga y asignación de fotos |
+| `c24d4f5` | 17/12/2026 | Catálogo Digital Lunett: público de solo lectura, fotos optimizadas, WhatsApp, administración; respaldo antes de migrar |
 | `9e24368` | 13/12/2026 | Pantalla de compra: documento plegable, tabla a todo el ancho con encabezados fijos, desglose plegable por línea, tarjetas en celular; confirmación de la fórmula dentro de la página |
 | `469b5c7` | 13/12/2026 | Envío por valor neto como predeterminado; envío por línea visible con suma exacta |
 | `2fcfdf9` | 13/12/2026 | Botón de fórmula vigente visible arriba de la compra; guarda los cambios antes de convertir |

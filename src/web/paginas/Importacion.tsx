@@ -52,6 +52,94 @@ interface Detalle {
   mapeo_recordado: any;
   vista_previa?: any;
   importaciones_previas_mismo_archivo?: { id: number; estado: string }[];
+  diferencias?: Diferencias | null;
+}
+interface Diferencias {
+  anterior: { fecha_corte: string; aplicada_en: string | null; archivo_nombre: string } | null;
+  total_codigos: number;
+  sin_cambio: number;
+  cambian: number;
+  nuevos_en_archivo: number;
+  ya_no_aparecen: number;
+  desconocidos: number;
+  se_agotan: number;
+  se_reponen: number;
+  filas: { codigo: string; nombre: string | null; antes: number | null; despues: number | null; conocido: boolean }[];
+}
+
+/** Qué cambia respecto de la última importación de existencias, antes de confirmar. */
+function DiferenciasExistencias({ d }: { d: Diferencias }) {
+  const [todas, setTodas] = useState(false);
+  const filas = todas ? d.filas : d.filas.slice(0, 60);
+  return (
+    <div className="tarjeta">
+      <h2>Diferencias con la importación anterior</h2>
+      <p className="tenue">
+        {d.anterior ? (
+          <>
+            Comparado con {d.anterior.archivo_nombre}, importado el {fechaHora(d.anterior.aplicada_en)} (corte {fechaHora(d.anterior.fecha_corte)}).
+          </>
+        ) : (
+          'Es la primera importación de existencias: todos los códigos son nuevos.'
+        )}{' '}
+        Al confirmar solo cambian las existencias: los productos, fotos, descripciones, precios y la publicación en el catálogo no se tocan, y no se crean productos.
+      </p>
+      <div className="rejilla k4">
+        {(
+          [
+            ['total_codigos', 'códigos en el archivo'],
+            ['sin_cambio', 'sin cambio'],
+            ['cambian', 'cambian de cantidad'],
+            ['se_agotan', 'se agotan'],
+            ['se_reponen', 'vuelven a tener existencia'],
+            ['nuevos_en_archivo', 'no estaban en la anterior'],
+            ['ya_no_aparecen', 'ya no aparecen (quedan en 0)'],
+            ['desconocidos', 'códigos que no existen en Lunett Gestión'],
+          ] as [keyof Diferencias, string][]
+        ).map(([k, t]) => (
+          <div className="dato" key={k}>
+            <div className="valor">{d[k] as number}</div>
+            <div className="rotulo">{t}</div>
+          </div>
+        ))}
+      </div>
+      {d.filas.length > 0 && (
+        <div className="tabla-contenedor tabla-fija" style={{ marginTop: 12 }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Código</th>
+                <th>Nombre</th>
+                <th className="num">Antes</th>
+                <th className="num">Ahora</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {filas.map((f) => (
+                <tr key={f.codigo}>
+                  <td>{f.codigo}</td>
+                  <td>{f.nombre ?? '—'}</td>
+                  <td className="num">{f.antes ?? '—'}</td>
+                  <td className="num">{f.despues ?? '—'}</td>
+                  <td>
+                    {!f.conocido && <span className="chip ambar">No existe en Lunett Gestión</span>}
+                    {(f.antes ?? 0) > 0 && (f.despues ?? 0) <= 0 && <span className="chip">Se agota</span>}
+                    {(f.antes ?? 0) <= 0 && (f.despues ?? 0) > 0 && <span className="chip verde">Vuelve a tener</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {d.filas.length > 60 && !todas && (
+        <div className="acciones">
+          <button onClick={() => setTodas(true)}>Ver las {d.filas.length} diferencias</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 const ROTULOS: Record<string, string> = {
@@ -410,6 +498,8 @@ export default function Importacion() {
           )}
         </div>
       )}
+
+      {d.diferencias && <DiferenciasExistencias d={d.diferencias} />}
 
       {imp.estado === 'aplicada' && d.resumen && (
         <div className="tarjeta">

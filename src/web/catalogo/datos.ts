@@ -25,18 +25,28 @@ export interface Catalogo {
   vista_previa: boolean;
   categorias: { slug: string; nombre: string; productos: number }[];
   materiales: { slug: string; nombre: string; productos: number }[];
-  colecciones: { nombre: string; slug: string; descripcion: string | null }[];
+  colecciones: { nombre: string; slug: string; descripcion: string | null; portada: { mini: string; web: string } | null }[];
   productos: Producto[];
+  url_publica: string | null;
+  enlaces: { instagram: string | null; whatsapp: string | null; sitio_web: string | null };
 }
 
+/** Precio en pesos: sin decimales cuando es entero (RD$700), con dos si no (RD$700.50). */
 export function precio(cent: number): string {
   const pesos = Math.floor(Math.abs(cent) / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `RD$${pesos}.${String(Math.abs(cent) % 100).padStart(2, '0')}`;
+  const c = Math.abs(cent) % 100;
+  return `RD$${pesos}${c ? '.' + String(c).padStart(2, '0') : ''}`;
 }
 
-export const enlaceProducto = (codigo: string) => `${location.origin}/catalogo/p/${encodeURIComponent(codigo)}`;
-export const enlaceCategoria = (slug: string) => `${location.origin}/catalogo/categoria/${slug}`;
-export const enlaceColeccion = (slug: string) => `${location.origin}/catalogo/coleccion/${slug}`;
+/** Dominio público para los enlaces que se comparten: el configurado en el servidor (APP_URL_PUBLICA) o el de esta página. */
+let base = location.origin;
+export const fijarDominio = (url: string | null) => {
+  if (url) base = url.replace(/\/$/, '');
+};
+export const enlaceCatalogo = (ruta = '') => `${base}/catalogo${ruta}`;
+export const enlaceProducto = (codigo: string) => enlaceCatalogo(`/p/${encodeURIComponent(codigo)}`);
+export const enlaceCategoria = (slug: string) => enlaceCatalogo(`/categoria/${slug}`);
+export const enlaceColeccion = (slug: string) => enlaceCatalogo(`/coleccion/${slug}`);
 
 /** Carga el catálogo y lo actualiza al volver a la página y cada dos minutos (precios, existencias y fotos al día). */
 export function useCatalogo() {
@@ -47,7 +57,9 @@ export function useCatalogo() {
       const r = await fetch('/api/publico/catalogo', { credentials: 'same-origin' });
       if (r.status === 404) return setEstado('no_disponible');
       if (!r.ok) throw new Error();
-      setDatos(await r.json());
+      const d = (await r.json()) as Catalogo;
+      fijarDominio(d.url_publica);
+      setDatos(d);
       setEstado('ok');
     } catch {
       setEstado((e) => (e === 'ok' ? 'ok' : 'error'));

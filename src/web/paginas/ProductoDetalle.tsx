@@ -245,6 +245,7 @@ export default function ProductoDetalle() {
 }
 
 interface DatosCatalogo {
+  nombre_comercial: string | null;
   publicado: boolean;
   destacado: boolean;
   novedad: boolean;
@@ -264,6 +265,10 @@ function SeccionCatalogo({ codigo, tipo }: { codigo: string; tipo: string }) {
   useEffect(() => {
     if (d) setF({ ...d });
   }, [d]);
+  // Acceso directo desde la tabla del Catálogo Digital (#catalogo).
+  useEffect(() => {
+    if (d && location.hash === '#catalogo') setTimeout(() => document.getElementById('catalogo')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  }, [!!d]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d || !f) return null;
   const enlace = `${location.origin}/catalogo/p/${encodeURIComponent(codigo)}`;
   const cambiado = JSON.stringify({ ...f, visible: 0, motivos: 0 }) !== JSON.stringify({ ...d, visible: 0, motivos: 0 });
@@ -278,6 +283,10 @@ function SeccionCatalogo({ codigo, tipo }: { codigo: string; tipo: string }) {
             {d.visible ? <span className="chip verde">Visible para clientes</span> : <span className="chip ambar">No visible: {d.motivos.join(', ')}</span>}
           </p>
           <div className="campos">
+            <label className="campo ancho">
+              <span>Nombre comercial (el que ven los clientes)</span>
+              <input value={f.nombre_comercial ?? ''} placeholder="Si lo deja vacío se usa el nombre de la ficha" onChange={(e) => setF({ ...f, nombre_comercial: e.target.value })} />
+            </label>
             <label className="check">
               <input type="checkbox" checked={f.publicado} onChange={(e) => setF({ ...f, publicado: e.target.checked })} /> Publicar en el catálogo
             </label>
@@ -319,7 +328,7 @@ function SeccionCatalogo({ codigo, tipo }: { codigo: string; tipo: string }) {
               className="primario"
               disabled={ocupado || !cambiado}
               onClick={() =>
-                ejecutar(() => api('PUT', `/api/productos/${encodeURIComponent(codigo)}/catalogo`, { publicado: f.publicado, destacado: f.destacado, novedad: f.novedad, temporada: f.temporada || null, colecciones: f.colecciones }), 'Catálogo guardado.')
+                ejecutar(() => api('PUT', `/api/productos/${encodeURIComponent(codigo)}/catalogo`, { publicado: f.publicado, destacado: f.destacado, novedad: f.novedad, temporada: f.temporada || null, colecciones: f.colecciones, nombre_comercial: f.nombre_comercial?.trim() || null }), 'Catálogo guardado.')
                   .then(recargar)
                   .catch(() => {})
               }

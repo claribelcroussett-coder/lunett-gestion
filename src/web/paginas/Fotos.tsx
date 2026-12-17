@@ -230,7 +230,8 @@ export default function Fotos() {
   return (
     <>
       <Cabecera ojo="Catálogo" titulo="Fotos" />
-      <p className="tenue">Para subir fotos nuevas abra la ficha del producto. Aquí puede revisar y aprobar las de todos los productos.</p>
+      <CargarYAsignar alGuardar={recargar} />
+      <p className="tenue">También puede subir fotos desde la ficha de cada producto. Aquí puede revisar, aprobar y marcar las de todos los productos.</p>
       <div className="filtros">
         {[
           ['pendientes', 'Sin aprobar'],
@@ -321,6 +322,143 @@ function DriveFotos({ alImportar }: { alImportar: () => void }) {
             </>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Carga varias fotos a la vez y asigna cada una a su artículo (código Lunett).
+ * Si el nombre del archivo contiene un código existente (por ejemplo «A001-2.jpg»), se propone ese código.
+ */
+function CargarYAsignar({ alGuardar }: { alGuardar: () => void }) {
+  const { datos: productos } = useDatos(() => api<{ productos: { codigo: string; nombre: string | null; nombre_comercial: string | null }[] }>('GET', '/api/catalogo-digital'));
+  const [filas, setFilas] = useState<{ archivo: File; url: string; codigo: string; visible: boolean }[]>([]);
+  const [principal, setPrincipal] = useState(false);
+  const [resultado, setResultado] = useState<{ codigo: string; n: number; error?: string }[] | null>(null);
+  const { ocupado, ejecutar } = useAccion();
+  const entrada = useRef<HTMLInputElement>(null);
+  const codigos = productos?.productos ?? [];
+  const existe = (c: string) => codigos.some((p) => p.codigo === c);
+  const sugerir = (nombre: string) => {
+    const base = nombre.replace(/\.[^.]+$/, '').toUpperCase();
+    const candidatos = codigos.filter((p) => new RegExp(`(^|[^A-Z0-9])${p.codigo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Z0-9]|$)`).test(base));
+    return candidatos.sort((a, b) => b.codigo.length - a.codigo.length)[0]?.codigo ?? '';
+  };
+  // Si las fotos se eligieron antes de que cargara la lista de productos, se completan las sugerencias al llegar.
+  useEffect(() => {
+    if (codigos.length) setFilas((fs) => (fs.some((f) => !f.codigo) ? fs.map((f) => (f.codigo ? f : { ...f, codigo: sugerir(f.archivo.name) })) : fs));
+  }, [codigos.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function guardar() {
+    const grupos = new Map<string, typeof filas>();
+    for (const f of filas) grupos.set(f.codigo, [...(grupos.get(f.codigo) ?? []), f]);
+    const res: { codigo: string; n: number; error?: string }[] = [];
+    await ejecutar(async () => {
+      for (const [codigo, grupo] of grupos) {
+        try {
+          let primera = true;
+          for (let i = 0; i < grupo.length; i += 20) {
+            const parte = grupo.slice(i, i + 20);
+            const r = await subir<{ creadas: number[] }>(`/api/productos/${encodeURIComponent(codigo)}/fotos`, parte.map((f) => f.archivo), { tipo: 'original' });
+            for (const [j, id] of r.creadas.entries()) {
+              const cambios: Record<string, boolean> = {};
+              if (parte[j]?.visible) cambios.visible_catalogo = true;
+              if (principal && primera) cambios.principal = true;
+              primera = false;
+              if (Object.keys(cambios).length) await api('PATCH', `/api/fotos/${id}`, cambios);
+            }
+          }
+          res.push({ codigo, n: grupo.length });
+        } catch (e) {
+          res.push({ codigo, n: grupo.length, error: (e as Error).message });
+        }
+      }
+    });
+    setResultado(res);
+    filas.forEach((f) => URL.revokeObjectURL(f.url));
+    setFilas([]);
+    alGuardar();
+  }
+  const faltan = filas.filter((f) => !existe(f.codigo)).length;
+  return (
+    <div className="tarjeta">
+      <h2>Subir y asignar fotos</h2>
+      <p className="tenue">Elija varias fotos a la vez (del teléfono o la computadora) y asigne cada una a su artículo. Si el nombre del archivo contiene el código (por ejemplo «A001-2.jpg»), se propone solo.</p>
+      <div className="acciones">
+        <button className="primario" disabled={ocupado} onClick={() => entrada.current?.click()}>
+          Elegir fotos
+        </button>
+        <input
+          ref={entrada}
+          type="file"
+          hidden
+          multiple
+          accept="image/jpeg,image/png,image/webp"
+          onChange={(e) => {
+            const nuevos = [...(e.target.files ?? [])].map((archivo) => ({ archivo, url: URL.createObjectURL(archivo), codigo: sugerir(archivo.name), visible: true }));
+            e.target.value = '';
+            setResultado(null);
+            setFilas((f) => [...f, ...nuevos]);
+          }}
+        />
+        {filas.length > 0 && (
+          <>
+            <label className="check">
+              <input type="checkbox" checked={principal} onChange={(e) => setPrincipal(e.target.checked)} /> La primera foto de cada artículo será la principal
+            </label>
+            <button className="oro" disabled={ocupado || faltan > 0} onClick={guardar} title={faltan ? 'Asigne un código existente a todas las fotos' : ''}>
+              Guardar {filas.length} foto(s)
+            </button>
+            <button disabled={ocupado} onClick={() => { filas.forEach((f) => URL.revokeObjectURL(f.url)); setFilas([]); }}>
+              Cancelar
+            </button>
+          </>
+        )}
+      </div>
+      <datalist id="codigos-productos">
+        {codigos.map((p) => (
+          <option key={p.codigo} value={p.codigo}>
+            {p.nombre_comercial || p.nombre || ''}
+          </option>
+        ))}
+      </datalist>
+      {filas.length > 0 && (
+        <div className="asignar-fotos">
+          {filas.map((f, i) => {
+            const prod = codigos.find((p) => p.codigo === f.codigo);
+            return (
+              <div key={f.url} className="asignar-foto">
+                <img src={f.url} alt={f.archivo.name} />
+                <small className="tenue" style={{ wordBreak: 'break-all' }}>{f.archivo.name}</small>
+                <input
+                  list="codigos-productos"
+                  placeholder="Código Lunett"
+                  value={f.codigo}
+                  className={f.codigo && !existe(f.codigo) ? 'incierto' : ''}
+                  onChange={(e) => setFilas((x) => x.map((y, j) => (j === i ? { ...y, codigo: e.target.value.toUpperCase().trim() } : y)))}
+                />
+                <small className={prod ? 'tenue' : ''} style={{ minHeight: '1.2em' }}>{prod ? prod.nombre_comercial || prod.nombre : f.codigo ? 'Código no encontrado' : 'Falta el código'}</small>
+                <label className="check" style={{ fontSize: '0.8rem' }}>
+                  <input type="checkbox" checked={f.visible} onChange={(e) => setFilas((x) => x.map((y, j) => (j === i ? { ...y, visible: e.target.checked } : y)))} /> Visible en el catálogo
+                </label>
+                <button className="mini peligro" onClick={() => { URL.revokeObjectURL(f.url); setFilas((x) => x.filter((_, j) => j !== i)); }}>
+                  Quitar
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {resultado && (
+        <ul className="lista-enlaces">
+          {resultado.map((r) => (
+            <li key={r.codigo}>
+              <span>
+                <Link to={`/productos/${encodeURIComponent(r.codigo)}`}>{r.codigo}</Link>: {r.error ? <span className="chip rojo">{r.error}</span> : `${r.n} foto(s) guardada(s)`}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

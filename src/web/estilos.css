@@ -309,3 +309,12 @@ input.campo-corto { width: 76px; }
 .visor-foto { position: fixed; inset: 0; z-index: 100; background: rgba(26, 24, 20, 0.82); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .visor-foto-in { background: #fff; border-radius: var(--radio); padding: 12px; max-width: min(1100px, 96vw); max-height: 94vh; display: flex; flex-direction: column; gap: 8px; }
 .visor-foto-in img { max-width: 100%; max-height: 80vh; object-fit: contain; display: block; margin: 0 auto; }
+.colecciones-admin { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.coleccion-admin { border: 1px solid var(--linea); border-radius: var(--radio); padding: 12px 14px; background: #fff; }
+a.boton.mini { min-height: 0; }
+
+.asignar-fotos { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-top: 12px; }
+.asignar-foto { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--linea); border-radius: var(--radio); padding: 8px; background: #fff; }
+.asignar-foto img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 6px; background: var(--beige); }
+.acciones-fila { display: flex; flex-direction: column; gap: 4px; align-items: stretch; min-width: 120px; }
+.acciones-fila .mini { text-align: center; justify-content: center; }

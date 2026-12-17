@@ -23,7 +23,7 @@ npm run dev:web             # http://127.0.0.1:5173, redirige /api al servidor
 ## Pruebas
 
 ```bash
-npm test                    # vitest: 121 pruebas
+npm test                    # vitest: 129 pruebas
 npx tsc -p tsconfig.json --noEmit
 npm run build
 ```

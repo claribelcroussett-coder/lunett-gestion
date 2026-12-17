@@ -9,7 +9,9 @@ import { ErrorUsuario, TIPOS_FOTO } from '../servicios/documentos.js';
 import {
   catalogoPublico, productoPublico, coleccionesActivas, verificarSeleccion, leerConfigCatalogo, guardarConfigCatalogo, productosAdmin,
   publicarProductos, guardarCatalogoProducto, datosCatalogoProducto, listarColecciones, guardarColeccion, slug, ProductoPublico,
+  estadoExistencias, cambiarCategoria, portadaColeccion,
 } from '../servicios/catalogoDigital.js';
+import { validarImagen, pregenerar } from '../servicios/imagenes.js';
 import { esVariante, rutaVariante } from '../servicios/imagenes.js';
 import { centavosAPesos } from '../dominio/dinero.js';
 
@@ -65,6 +67,9 @@ export function registrarRutasCatalogoDigital(app: FastifyInstance, ctx: Context
       titulo: cfg.titulo,
       whatsapp: cfg.whatsapp || null,
       logo: cfg.logo_documento ? '/publico/catalogo/logo' : null,
+      // Dominio público para los enlaces que se comparten (APP_URL_PUBLICA); si no está configurado, el de la página.
+      url_publica: ctx.config.urlPublica ?? null,
+      enlaces: { instagram: cfg.instagram, whatsapp: cfg.whatsapp ? `https://wa.me/${cfg.whatsapp}` : null, sitio_web: cfg.sitio_web },
       vista_previa: a.vista_previa,
       categorias: cuenta((p) => p.categoria),
       materiales: cuenta((p) => p.material),
@@ -109,6 +114,17 @@ export function registrarRutasCatalogoDigital(app: FastifyInstance, ctx: Context
     return rep.send(fs.createReadStream(ruta));
   });
 
+  app.get('/publico/catalogo/colecciones/:slug/portada/:variante', async (req, rep) => {
+    const { slug: s, variante } = req.params as { slug: string; variante: string };
+    if (!esVariante(variante) || !accesoPublico(ctx, req).permitido) return rep.code(404).send('No encontrado');
+    const c = ctx.db.prepare('SELECT portada_documento FROM colecciones WHERE slug = ? AND activa = 1').get(s) as { portada_documento: string | null } | undefined;
+    const doc = c?.portada_documento ? ctx.almacen.obtener(c.portada_documento) : null;
+    if (!doc) return rep.code(404).send('No encontrado');
+    const ruta = await rutaVariante(dirCache, doc.id, ctx.almacen.rutaAbsoluta(doc), variante);
+    rep.header('Content-Type', 'image/webp').header('Cache-Control', 'public, max-age=3600').header('X-Content-Type-Options', 'nosniff');
+    return rep.send(fs.createReadStream(ruta));
+  });
+
   app.get('/publico/catalogo/logo', async (_req, rep) => {
     const cfg = leerConfigCatalogo(ctx.db);
     const doc = cfg.logo_documento ? ctx.almacen.obtener(cfg.logo_documento) : null;
@@ -125,6 +141,7 @@ export function registrarRutasCatalogoDigital(app: FastifyInstance, ctx: Context
     return {
       config: { ...cfg, logo: cfg.logo_documento ? '/publico/catalogo/logo' : null },
       enlace_base: ctx.config.urlPublica ? `${ctx.config.urlPublica}/catalogo` : null,
+      existencias: estadoExistencias(ctx.db),
       fecha_existencias,
       productos,
       colecciones: listarColecciones(ctx.db),
@@ -139,6 +156,9 @@ export function registrarRutasCatalogoDigital(app: FastifyInstance, ctx: Context
         whatsapp: z.string().max(30).nullable().optional(),
         fuente_existencias: z.enum(['lunett', 'invoice_manager']).optional(),
         titulo: z.string().max(80).nullable().optional(),
+        instagram: z.string().max(200).nullable().optional(),
+        sitio_web: z.string().max(200).nullable().optional(),
+        alerta_dias: z.number().int().optional(),
       })
       .strict()
       .parse(req.body);
@@ -167,6 +187,13 @@ export function registrarRutasCatalogoDigital(app: FastifyInstance, ctx: Context
     return { cambiados: publicarProductos(ctx.db, b.codigos, b.publicar, usuarioId(req)) };
   });
 
+  app.post('/api/catalogo-digital/categoria', async (req) => {
+    const b = z.object({ codigos: z.array(z.string().min(1).max(60)).min(1).max(2000), categoria: z.string().max(100).nullable() }).strict().parse(req.body);
+    return { cambiados: cambiarCategoria(ctx.db, b.codigos, b.categoria, usuarioId(req)) };
+  });
+
+  app.get('/api/catalogo-digital/existencias', async () => estadoExistencias(ctx.db));
+
   app.get('/api/productos/:codigo/catalogo', async (req) => datosCatalogoProducto(ctx.db, decodeURIComponent((req.params as { codigo: string }).codigo)));
 
   app.put('/api/productos/:codigo/catalogo', async (req) => {
@@ -178,6 +205,7 @@ export function registrarRutasCatalogoDigital(app: FastifyInstance, ctx: Context
         novedad: z.boolean().optional(),
         temporada: z.string().max(80).nullable().optional(),
         colecciones: z.array(z.number().int()).max(50).optional(),
+        nombre_comercial: z.string().max(200).nullable().optional(),
       })
       .strict()
       .parse(req.body);
@@ -192,6 +220,35 @@ export function registrarRutasCatalogoDigital(app: FastifyInstance, ctx: Context
     const id = Number((req.params as { id: string }).id);
     return { id: guardarColeccion(ctx.db, { ...EsquemaColeccion.parse(req.body), id }, usuarioId(req)) };
   });
+
+  app.post('/api/colecciones/:id/portada', async (req) => {
+    const id = Number((req.params as { id: string }).id);
+    const parte = await req.file({ limits: { fileSize: 25 * 1024 * 1024 } });
+    if (!parte) throw new ErrorUsuario('No se recibió ninguna imagen.');
+    const buf = await parte.toBuffer();
+    if (parte.file.truncated) throw new ErrorUsuario('La imagen supera 25 MB.');
+    try {
+      await validarImagen(buf);
+    } catch {
+      throw new ErrorUsuario('No se pudo leer la imagen. Use JPG, PNG o WebP.');
+    }
+    const doc = ctx.almacen.guardar(buf, parte.filename || 'portada', 'foto', TIPOS_FOTO, usuarioId(req));
+    pregenerar(dirCache, doc.id, ctx.almacen.rutaAbsoluta(doc));
+    portadaColeccion(ctx.db, id, doc.id, usuarioId(req));
+    return { ok: true };
+  });
+
+  app.delete('/api/colecciones/:id/portada', async (req) => {
+    portadaColeccion(ctx.db, Number((req.params as { id: string }).id), null, usuarioId(req));
+    return { ok: true };
+  });
+}
+
+/** Precio para el público: sin decimales cuando es un número entero (RD$700), con dos si no (RD$700.50). */
+export function precioPublico(cent: number): string {
+  const entero = cent % 100 === 0;
+  const n = Number(centavosAPesos(cent));
+  return `RD$${n.toLocaleString('en-US', { minimumFractionDigits: entero ? 0 : 2, maximumFractionDigits: entero ? 0 : 2 })}`;
 }
 
 /** Página pública del catálogo con su vista previa para compartir (título, descripción e imagen del artículo). */
@@ -209,7 +266,7 @@ export function registrarPaginaCatalogo(app: FastifyInstance, ctx: Contexto, dir
     if (m && accesoPublico(ctx, req).permitido) {
       const p = productoPublico(ctx.db, decodeURIComponent(m[1]));
       if (p) {
-        titulo = `${p.nombre} · RD$${Number(centavosAPesos(p.precio_cent)).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+        titulo = `${p.nombre} · ${precioPublico(p.precio_cent)}`;
         descripcion = p.descripcion?.slice(0, 200) || descripcion;
         imagen = p.fotos[0] ? base + p.fotos[0].web : null;
       }

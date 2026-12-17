@@ -7,7 +7,7 @@ import { auditar, guardarAjuste, leerAjuste, DB } from '../db.js';
 import { ErrorUsuario, TIPOS_HOJA, AlmacenDocumentos } from '../servicios/documentos.js';
 import { leerTabla } from '../servicios/tablas.js';
 import { analizarLibro, clasificarFilas, resumenVistaPrevia, aplicarImportacion, CAMPOS, Mapeo } from '../servicios/excel.js';
-import { clasificarIM, aplicarIM, CAMPOS_IM, CAMPOS_PLANTILLA, leerPlantilla, registrarPlantilla, guardarMapeoPlantilla, exportarProductos, MapeoIM } from '../servicios/invoiceManager.js';
+import { diferenciasExistencias, clasificarIM, aplicarIM, CAMPOS_IM, CAMPOS_PLANTILLA, leerPlantilla, registrarPlantilla, guardarMapeoPlantilla, exportarProductos, MapeoIM } from '../servicios/invoiceManager.js';
 import { registrarOperacion } from '../servicios/sync.js';
 
 type TipoImp = 'excel_inventario' | 'im_existencias' | 'im_ventas';
@@ -59,6 +59,8 @@ function detalle(ctx: Contexto, id: number, q: { clasificacion?: string; conflic
     total_filas: total,
     campos: imp.tipo === 'excel_inventario' ? CAMPOS : imp.tipo === 'im_existencias' ? CAMPOS_IM.existencias : CAMPOS_IM.ventas,
     mapeo_recordado: imp.tipo === 'excel_inventario' ? JSON.parse(leerAjuste(ctx.db, 'mapeo_excel') ?? '{}') : JSON.parse(leerAjuste(ctx.db, `mapeo_${imp.tipo}`) ?? 'null'),
+    // Existencias de Invoice Manager: qué cambia respecto de la última importación aplicada, antes de confirmar.
+    diferencias: imp.tipo === 'im_existencias' && imp.estado === 'vista_previa' && imp.mapeo_json ? diferenciasExistencias(ctx.db, id) : null,
   };
 }
 

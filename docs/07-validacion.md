@@ -4,7 +4,7 @@
 
 ```bash
 npm ci
-npm test                          # vitest run: 13 archivos, 121 pruebas
+npm test                          # vitest run: 14 archivos, 129 pruebas
 npx tsc -p tsconfig.json --noEmit # tipos del servidor, la interfaz y las pruebas
 npm run build                     # compila la interfaz
 ```
@@ -24,6 +24,7 @@ npm run build                     # compila la interfaz
 | `tests/excel.test.ts` | Importador del Excel con la estructura real (columnas, fórmulas sin modificar el original, PUR, fechas día/mes/año, filas heredadas, costos sin doble descuento), reimportar sin modificar, Invoice Manager por archivos, catálogo, fotos |
 | `tests/inventario.test.ts` | Consultar no guarda; los borradores anteriores conservan su criterio; las compras confirmadas no generan movimientos retroactivos; entradas al confirmar, anulación inversa, código asignado después; inventario inicial a mano y con archivo (revisión, conciliación, no aplicar dos veces); exportación a Excel (dos hojas, filtros, encabezados repetidos, solo lectura) |
 | `tests/borrador-ajustes.test.ts` | Borrador con fórmula anterior como el de Medcrystal: antes 730 (empaque en el costo); con la vigente costo 600 y sugerido 1,630 + envío; tabla y desglose iguales y partes que suman el sugerido; RD$390 repartidos solo entre las cantidades del borrador, aun con una línea incompleta; otras compras e históricas intactas; envío por valor neto exacto (RD$390), redistribuido al quitar una línea, fuera del costo y de la base; compras nuevas por valor neto; sugerido y precio final guardados sin aprobar, conservados al recalcular y al pasar a la fórmula vigente, sin exigir código |
+| `tests/catalogo-ajustes.test.ts` | Foto autorizada obligatoria; nombre comercial (sin exponer el interno); categorías en bloque y sugerencia que no se guarda sola; colecciones con descripción, orden, visibilidad y portada; enlaces del pie y dominio público; precios sin decimales; diferencias de existencias de Invoice Manager sin tocar productos, fotos, precios ni publicación; alerta de antigüedad; persistencia de fotos, logotipo y configuración tras reiniciar |
 | `tests/catalogo-digital.test.ts` | Catálogo público: solo publicados con precio final vigente y existencia; lista blanca de campos (sin costos, proveedores, facturas, notas ni cantidades); rutas administrativas cerradas sin sesión; cerrado/vista previa; requisitos para abrirlo; verificar selección sin revelar cantidades; precio, descripción, agotado, reposición, ocultar y archivar al momento; fuente Invoice Manager; no altera compras ni inventario; fotos visibles, optimizadas (1600/640 px) y sin metadatos; reemplazar y ocultar retiran el enlace; empaques no publicables; respaldo antes de migrar |
 | `tests/pdf-compra.test.ts` | PDF interno de compra: costo de compra y precio de venta aprobado separados, totales sin precios de venta, «Pendiente» en lo que falta; descargarlo no cambia ninguna tabla; compra confirmada con valores guardados; rechazo para históricas, anuladas y sin sesión |
 | `tests/integraciones.test.ts` | Credenciales ausentes, OAuth con PKCE, WhatAlo simulado (vincular, crear sin duplicar, respuesta incierta, reintentos, conflictos, existencias), secretos fuera de los errores |
