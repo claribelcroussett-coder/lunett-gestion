@@ -11,7 +11,10 @@
     "test": "vitest run",
     "usuario:crear": "tsx src/server/cli/crear-usuario.ts",
     "respaldo": "tsx src/server/cli/respaldo.ts",
-    "migrar": "tsx src/server/cli/migrar.ts"
+    "migrar": "tsx src/server/cli/migrar.ts",
+    "respaldo:zip": "tsx src/server/cli/respaldo-zip.ts",
+    "respaldo:verificar": "tsx src/server/cli/respaldo-verificar.ts",
+    "respaldo:restaurar": "tsx src/server/cli/respaldo-restaurar.ts"
   },
   "license": "ISC",
   "dependencies": {
@@ -22,6 +25,7 @@
     "@fontsource/cormorant-garamond": "^5.3.1",
     "@fontsource/inter": "^5.3.2",
     "@whatalo/plugin-sdk": "1.5.0",
+    "archiver": "^5.3.2",
     "better-sqlite3": "^13.2.0",
     "csv-parse": "^7.0.3",
     "decimal.js": "^10.6.0",
@@ -32,14 +36,17 @@
     "react-dom": "^19.3.1",
     "sharp": "^0.34.5",
     "tsx": "^4.23.15",
+    "unzipper": "^0.10.14",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/archiver": "^5.3.4",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.12",
     "@types/pdfkit": "^0.17.7",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/unzipper": "^0.10.11",
     "@vitejs/plugin-react": "^6.3.1",
     "react-router-dom": "^7.18.7",
     "typescript": "^7.0.2",

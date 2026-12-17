@@ -19,6 +19,7 @@ import { registrarRutasPanel } from './rutas/panel.js';
 import { registrarRutasImportacion } from './rutas/importaciones.js';
 import { registrarRutasConexiones } from './rutas/conexiones.js';
 import { registrarRutasCatalogoDigital, registrarPaginaCatalogo } from './rutas/catalogoDigital.js';
+import { registrarRutasRespaldos } from './rutas/respaldos.js';
 
 export interface OpcionesApp {
   config: Config;
@@ -77,6 +78,7 @@ export async function construirApp(o: OpcionesApp): Promise<{ app: FastifyInstan
   registrarRutasImportacion(app, ctx);
   registrarRutasConexiones(app, ctx);
   registrarRutasCatalogoDigital(app, ctx);
+  registrarRutasRespaldos(app, ctx);
 
   // Interfaz web compilada (npm run build). En desarrollo la sirve Vite.
   const dirWeb = o.dirWeb ?? path.resolve('dist/web');

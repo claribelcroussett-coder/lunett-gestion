@@ -23,7 +23,7 @@ npm run dev:web             # http://127.0.0.1:5173, redirige /api al servidor
 ## Pruebas
 
 ```bash
-npm test                    # vitest: 129 pruebas
+npm test                    # vitest: 136 pruebas
 npx tsc -p tsconfig.json --noEmit
 npm run build
 ```
@@ -110,3 +110,7 @@ Pasos detallados para hacerlo desde el celular en [`../DESPLIEGUE.md`](../DESPLI
   - Subir de nuevo el mismo archivo (misma huella SHA-256) mientras su borrador existe abre el borrador existente, sin leer otra vez.
   - Cambiar valores del borrador recalcula en local.
   - Una foto mayor que el límite del servicio (5 MB) no se envía si no hay copia reducida, y se ofrece la entrada manual.
+
+## Respaldos
+
+El procedimiento completo (descargar el volumen de Railway sin el plan Pro, ZIP verificado, restauración segura y respaldo automático antes de migrar) está en [`09-respaldos.md`](09-respaldos.md).

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { api, subir } from '../api';
 import { Cabecera, CampoPesos, Cargando, fechaHora, useAccion, useDatos } from '../util';
 
 interface Proveedor {
@@ -230,6 +230,7 @@ export default function Configuracion() {
   return (
     <>
       <Cabecera ojo="Ajustes" titulo="Configuración" />
+      <Respaldos />
       <h2>Proveedores y reglas de costo</h2>
       <p className="tenue">Cada proveedor puede tener su propio descuento, conversión de moneda, envío, empaque, impuestos, comisión y regla de precio.</p>
       <form
@@ -289,5 +290,139 @@ export default function Configuracion() {
         )}
       </div>
     </>
+  );
+}
+
+const mb = (b: number) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+interface EstadoRespaldos {
+  automaticos: { nombre: string; tamano: number; fecha: string; migracion: string }[];
+  ultimo: { nombre: string; fecha: string; tamano: number; archivos: number; tablas: Record<string, number>; incluye_claves: boolean; verificado: boolean } | null;
+  uso: { base: number; archivos: number; copias_automaticas: number; cache_imagenes: number };
+}
+
+/** Respaldos completos descargables (ZIP verificado), copias automáticas previas a migraciones y comprobación de un ZIP. */
+function Respaldos() {
+  const { datos: d, recargar } = useDatos(() => api<EstadoRespaldos>('GET', '/api/respaldos'));
+  const [claves, setClaves] = useState(false);
+  const [preparando, setPreparando] = useState(false);
+  const [verif, setVerif] = useState<{ ok: boolean; errores: string[]; avisos: string[]; manifiesto: any; resumen: { archivos_verificados: number; integridad_base: string | null; tablas: Record<string, number> } } | null>(null);
+  const { ocupado, ejecutar } = useAccion();
+  const entrada = useRef<HTMLInputElement>(null);
+  return (
+    <div className="tarjeta" id="respaldos">
+      <h2>Respaldos</h2>
+      <p className="tenue">
+        El respaldo completo es un ZIP con la base de datos (compras, productos, precios, inventario, catálogo, configuración), todas las facturas, fotos y documentos, y un
+        manifiesto con la huella de cada archivo. Antes de entregarlo, la aplicación lo abre y comprueba cada archivo y la integridad de la base. Crearlo no cambia ningún dato.
+      </p>
+      <div className="aviso alerta">
+        El ZIP contiene toda la información del negocio (costos, proveedores, facturas). Guárdelo en un lugar privado (por ejemplo, su computadora y una memoria o nube personal) y no lo comparta.
+      </div>
+      <div className="acciones">
+        <a
+          className={`boton oro ${preparando ? 'desactivado' : ''}`}
+          href={`/api/respaldos/descargar?claves=${claves ? 1 : 0}`}
+          onClick={() => {
+            setPreparando(true);
+            setTimeout(() => {
+              setPreparando(false);
+              recargar();
+            }, 8000);
+          }}
+        >
+          {preparando ? 'Preparando y verificando…' : 'Descargar respaldo completo (ZIP)'}
+        </a>
+        <label className="check" style={{ fontSize: '0.85rem' }}>
+          <input type="checkbox" checked={claves} onChange={(e) => setClaves(e.target.checked)} /> Incluir las claves del servidor
+        </label>
+      </div>
+      <p className="tenue" style={{ fontSize: '0.82rem', marginTop: 0 }}>
+        Las claves solo hacen falta para conservar las conexiones con OneDrive o Google Drive al restaurar. Sin ellas, todos los datos se restauran igual y esas conexiones se vuelven a
+        autorizar. Si las incluye, el ZIP es aún más sensible.
+      </p>
+      {d && (
+        <>
+          <p>
+            {d.ultimo ? (
+              <>
+                Último respaldo descargado: <strong>{fechaHora(d.ultimo.fecha)}</strong> · {mb(d.ultimo.tamano)} · {d.ultimo.archivos} archivo(s) ·{' '}
+                {d.ultimo.verificado ? <span className="chip verde">Verificado</span> : <span className="chip rojo">Sin verificar</span>}
+              </>
+            ) : (
+              <span className="chip ambar">Todavía no se ha descargado ningún respaldo completo</span>
+            )}
+          </p>
+          <p className="tenue" style={{ fontSize: '0.85rem' }}>
+            Espacio en el disco de datos: base {mb(d.uso.base)} · documentos {mb(d.uso.archivos)} · copias automáticas {mb(d.uso.copias_automaticas)} · caché de imágenes{' '}
+            {mb(d.uso.cache_imagenes)} (se regenera sola).
+          </p>
+          <h3>Copias automáticas antes de migraciones</h3>
+          <p className="tenue" style={{ fontSize: '0.85rem' }}>
+            Antes de cambiar la estructura de la base, la aplicación guarda sola una copia completa de la base de datos (sin las fotos ni las facturas, que no cambian con una
+            migración). Están en el mismo disco: descárguelas para tenerlas fuera de Railway.
+          </p>
+          {d.automaticos.length === 0 ? (
+            <p className="tenue">Ninguna todavía.</p>
+          ) : (
+            <ul className="lista-enlaces">
+              {d.automaticos.map((a) => (
+                <li key={a.nombre}>
+                  <span>
+                    {fechaHora(a.fecha)} · antes de <code>{a.migracion}</code> · {mb(a.tamano)}
+                  </span>
+                  <a className="boton mini" href={`/api/respaldos/automaticos/${encodeURIComponent(a.nombre)}`}>
+                    Descargar
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <h3>Comprobar un respaldo</h3>
+      <p className="tenue" style={{ fontSize: '0.85rem' }}>Suba un ZIP descargado antes para confirmar que está completo y sin daños. No restaura nada ni cambia los datos actuales.</p>
+      <div className="acciones">
+        <button disabled={ocupado} onClick={() => entrada.current?.click()}>
+          {ocupado ? 'Comprobando…' : 'Elegir ZIP y comprobar'}
+        </button>
+        <input
+          ref={entrada}
+          type="file"
+          hidden
+          accept=".zip,application/zip"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) setVerif((await ejecutar(() => subir('/api/respaldos/verificar', [f])).catch(() => null)) ?? null);
+          }}
+        />
+      </div>
+      {verif && (
+        <div className={`aviso ${verif.ok ? 'info' : 'bloqueo'}`}>
+          <strong>{verif.ok ? 'Respaldo correcto.' : 'El respaldo tiene errores.'}</strong>{' '}
+          {verif.manifiesto && (
+            <>
+              Creado el {fechaHora(verif.manifiesto.creado_en)} · {verif.manifiesto.total_archivos} archivo(s) · integridad de la base: {verif.resumen.integridad_base ?? '—'} ·
+              compras {verif.resumen.tablas.compras ?? 0}, productos {verif.resumen.tablas.productos ?? 0}, fotos {verif.resumen.tablas.fotos ?? 0}.
+            </>
+          )}
+          {verif.errores.length > 0 && (
+            <ul>
+              {verif.errores.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+          )}
+          {verif.avisos.length > 0 && (
+            <ul>
+              {verif.avisos.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

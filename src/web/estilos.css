@@ -318,3 +318,4 @@ a.boton.mini { min-height: 0; }
 .asignar-foto img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 6px; background: var(--beige); }
 .acciones-fila { display: flex; flex-direction: column; gap: 4px; align-items: stretch; min-width: 120px; }
 .acciones-fila .mini { text-align: center; justify-content: center; }
+.boton.desactivado { opacity: 0.6; pointer-events: none; }

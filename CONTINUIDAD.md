@@ -2,9 +2,10 @@
 
 Punto de entrada para cualquier desarrollador o IA que continúe el proyecto sin el chat original.
 
-- **Código documentado:** commit `d0c9e43` (rama `main`, 11/12/2026, 23:26 UTC). Los commits posteriores solo cambian documentación.
-- **Documentación:** actualizada el 12/12/2026.
-- **Estado de las pruebas:** 129 de 129 pasan (`npm test`), `npx tsc --noEmit` sin errores y `npm run build` correcto.
+- **Rama `main`:** commit `884d170` (17/12/2026), el último enviado a GitHub. Railway despliega `main` solo; **no está verificado** desde el desarrollo qué versión está activa (la propietaria lo ve en el menú, «Versión: …»).
+- **Rama `respaldos-zip`:** respaldos descargables (ZIP verificado), consola de respaldo y restauración, y esta documentación. **No está unida a `main`**, a propósito: la propietaria pidió no desplegar nada hasta tener un respaldo independiente (ver [`docs/09-respaldos.md`](docs/09-respaldos.md)).
+- **Documentación:** actualizada el 17/12/2026.
+- **Estado de las pruebas (rama `respaldos-zip`):** 136 de 136 pasan (`npm test`), `npx tsc --noEmit` sin errores, `npm run build` correcto e imagen Docker construida.
 
 ## Qué leer primero
 
@@ -17,7 +18,8 @@ Punto de entrada para cualquier desarrollador o IA que continúe el proyecto sin
 7. [`docs/05-instalacion-y-operacion.md`](docs/05-instalacion-y-operacion.md): ejecución local, Docker, Railway, respaldos y modelo de IA.
 8. [`docs/07-validacion.md`](docs/07-validacion.md): pruebas y ejemplos ficticios.
 9. [`docs/08-catalogo-digital.md`](docs/08-catalogo-digital.md): Catálogo Digital público (qué se muestra, seguridad, fotos, WhatsApp).
-9. Referencia complementaria:
+10. [`docs/09-respaldos.md`](docs/09-respaldos.md): **respaldos y restauración**. Cómo bajar los datos de Railway sin el plan Pro, el ZIP verificado, el respaldo automático antes de migrar y la restauración segura.
+11. Referencia complementaria:
    - [`README.md`](README.md): instalación detallada, lectura del Excel y uso.
    - [`DESPLIEGUE.md`](DESPLIEGUE.md): publicar en Railway paso a paso desde el celular.
 
@@ -64,6 +66,8 @@ Está publicada en Railway desde la rama `main`, con los datos en un volumen mon
 | OneDrive y Google Drive (solo lectura) | Sí | auto, OAuth simulado | Sí, inactivas sin registrar las aplicaciones |
 | **Catálogo Digital** público (`/catalogo`) y su administración | Sí | auto (seguridad, sincronización, fotos), celular y laptop | Sí, **cerrado** hasta que la propietaria lo abra |
 | Respaldo automático antes de aplicar migraciones | Sí | auto y con copia de datos | Sí |
+| Respaldo completo en ZIP (Configuración → Respaldos), verificación, copias automáticas descargables; consola `respaldo:zip`, `respaldo:verificar`, `respaldo:restaurar` | Sí | auto (descarga, verificación, ZIP alterado, restauración y arranque sobre lo restaurado, sin sesión → 401) y navegador | **No**: rama `respaldos-zip`, sin unir a `main` |
+| Logotipo en encabezado y pie del catálogo | Sí | navegador con logotipos de prueba (ancho y cuadrado), celular y computadora: proporciones conservadas | Sí (en `main`). Falta el logotipo original |
 | Gastos operacionales | **No** | — | — |
 | Descontar ventas del inventario | **No** | — | — |
 | Rediseño visual | No solicitado como prioridad | — | — |
@@ -161,13 +165,16 @@ Sugerido       = base + envío unitario + empaque unitario + base × % tarjeta +
 - Tratamiento de «Otros cargos». Hoy solo cuenta en el cuadre y el campo está oculto en las compras nuevas.
 - Qué fuente de existencias manda para el panel y para WhatAlo: el libro de Lunett Gestión o el archivo de Invoice Manager. También, si las ventas deben restarse del libro.
 - Campos de la futura pantalla «Gastos operacionales».
-- Catálogo Digital: la propietaria eligió Invoice Manager como fuente de existencias (debe marcarlo en la pantalla). Falta subir el logotipo original, el Instagram y revisar antes de abrirlo. El catálogo sigue cerrado hasta que ella lo autorice.
+- Catálogo Digital: la propietaria eligió Invoice Manager como fuente de existencias (debe marcarlo en la pantalla). Falta subir el logotipo original, el Instagram y revisar antes de abrirlo. **El catálogo sigue cerrado hasta que ella lo autorice.**
+- Respaldos: la propietaria pidió **no desplegar ni migrar** hasta tener un respaldo independiente y descargable. Cuenta de Railway en plan **Trial** (sin «Backups» en el panel; volumen de 0.5 GB).
+- Módulo de ventas y facturación propio: **no iniciar** hasta que ella lo pida (la preparación está en `docs/08-catalogo-digital.md`).
 - Si Simple Invoice Manager admite importar compras por archivo y con qué plantilla.
 - Enlace real de un producto de www.lunettstudio.com para el patrón de URL de WhatAlo.
 
 ## Pendientes ordenados por prioridad
 
-1. **Railway:** confirmar en *Deployments* que el despliegue activo es el último commit de `main`, que el volumen está en `/data`, y hacer un **Backup** del volumen.
+1. **Respaldo independiente de Railway** (plan Trial, sin «Backups»): descargar el volumen con la consola de Railway y convertirlo en ZIP verificado (`docs/09-respaldos.md`, sección 1). Confirmar la versión activa en el menú.
+1b. **Después del respaldo:** unir `respaldos-zip` a `main` (no trae migraciones) para tener «Configuración → Respaldos» en Railway.
 2. **Borrador de Medcrystal:** revisar si ya usa la fórmula versión 3, aplicar el botón solo si la propietaria lo confirma y comprobar el desglose con la factura real.
 3. **Invoice Manager:** probar el PDF interno en «Purchase Auto-Entry» con una compra real y ajustar según el resultado (ver la sección anterior).
 4. **WhatAlo:** la clave, la verificación de la API, el patrón de URL, la lectura y vinculación, y la prueba con un producto (ver la sección anterior).
@@ -191,8 +198,10 @@ precios, cantidades, inventario) ni hagas recálculos o migraciones de datos sin
 propietaria; las migraciones solo agregan columnas o tablas; consultar no guarda; nada se asigna,
 aprueba, confirma ni sincroniza solo; cada compra conserva su fórmula (compras.formula_precio); fechas
 en día/mes/año; nunca escribas secretos en el código, los registros ni la documentación. Cada commit
-en main se publica en Railway: ejecuta npm test (129 pruebas), npx tsc --noEmit y npm run build antes
-de subir.
+en main se publica en Railway: ejecuta npm test (136 pruebas), npx tsc --noEmit y npm run build antes
+de subir. No subas nada a main ni hagas migraciones sin que la propietaria tenga un respaldo descargado
+(docs/09-respaldos.md); la rama respaldos-zip espera su autorización. El catálogo sigue cerrado hasta
+que ella lo autorice. No inicies el módulo de ventas hasta que lo pida.
 
 Fórmula vigente (versión 3): costo = neto + impuesto de compra no incluido; base = costo × 2;
 sugerido = base + envío unitario + empaque unitario + base × % tarjeta + base × % impuesto para precio.
@@ -211,7 +220,8 @@ cambiar cualquier regla de negocio. Responde a la propietaria en español, trat�
 
 | Commit | Fecha (UTC) | Cambio |
 |---|---|---|
-| (siguiente) | 17/12/2026 | Catálogo: logotipo en encabezado, pie con enlaces, precios sin decimales, nombre comercial, foto obligatoria, categorías en bloque, colecciones con portada, enlaces con filtros, diferencias de Invoice Manager, alerta de existencias, carga y asignación de fotos |
+| (rama `respaldos-zip`) | 17/12/2026 | Respaldos ZIP verificados, consola de respaldo/verificación/restauración, copias automáticas descargables, `docs/09-respaldos.md`. Sin migraciones. **No unida a `main`** |
+| `884d170` | 17/12/2026 | Catálogo: logotipo en encabezado, pie con enlaces, precios sin decimales, nombre comercial, foto obligatoria, categorías en bloque, colecciones con portada, enlaces con filtros, diferencias de Invoice Manager, alerta de existencias, carga y asignación de fotos |
 | `c24d4f5` | 17/12/2026 | Catálogo Digital Lunett: público de solo lectura, fotos optimizadas, WhatsApp, administración; respaldo antes de migrar |
 | `9e24368` | 13/12/2026 | Pantalla de compra: documento plegable, tabla a todo el ancho con encabezados fijos, desglose plegable por línea, tarjetas en celular; confirmación de la fórmula dentro de la página |
 | `469b5c7` | 13/12/2026 | Envío por valor neto como predeterminado; envío por línea visible con suma exacta |
